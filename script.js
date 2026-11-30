@@ -599,6 +599,7 @@ document.getElementById("registerForm").addEventListener("submit", async (event)
   isLoggedIn = true;
   localStorage.setItem(ACCOUNT_STORAGE_KEY, JSON.stringify(publicAccount));
   localStorage.setItem(AUTH_SESSION_KEY, "true");
+  configureRoleMenu();
   const existingCustomer = customerRecords.find((customer) => customer.phone === phone);
   if (!existingCustomer) {
     customerRecords.push({ name, phone, team, bookings: 0, misses: 0, blocked: false });
@@ -998,11 +999,21 @@ const profileRole = document.querySelector(".profile-copy small");
 const profileAvatar = document.querySelector(".avatar");
 const authButton = document.getElementById("authButton");
 
+function configureRoleMenu() {
+  roleMenu.querySelectorAll("[data-role]").forEach((button) => {
+    button.hidden = Boolean(publicAccount) && button.dataset.role !== "captain";
+  });
+  document.querySelectorAll(".nav-item").forEach((link) => {
+    link.hidden = Boolean(publicAccount) && link.getAttribute("href") !== "#dashboard";
+  });
+}
+
 function updateAuthButton() {
   authButton.textContent = isLoggedIn ? "Chiqish" : "Kirish";
   authButton.setAttribute("aria-label", isLoggedIn ? "Tizimdan chiqish" : "Tizimga kirish");
 }
 
+configureRoleMenu();
 if (publicAccount && isLoggedIn) {
   profileName.textContent = publicAccount.name;
   profileRole.textContent = "Jamoa sardori";
@@ -1022,11 +1033,10 @@ authButton.addEventListener("click", () => {
   }
   isLoggedIn = false;
   localStorage.removeItem(AUTH_SESSION_KEY);
-  profileName.textContent = "Aziza A.";
-  profileRole.textContent = "Administrator";
-  profileAvatar.textContent = "AA";
+  profileName.textContent = "Mehmon";
+  profileRole.textContent = "Kirish talab qilinadi";
+  profileAvatar.textContent = "M";
   updateAuthButton();
-  switchRole("admin");
   showAuthScreen("login");
   showToast("Tizimdan chiqdingiz");
 });
@@ -1063,20 +1073,20 @@ roleMenu.addEventListener("click", (event) => event.stopPropagation());
 
 const roleViews = {
   captain: {
-    name: "Sardor Aliyev",
-    avatar: "SA",
+    name: "Foydalanuvchi",
+    avatar: "F",
     role: "Jamoa sardori",
     title: "Yulduzlar jamoasi",
     button: "Bron so‘rovini yuborish",
     html: `
       <section class="page-heading">
-        <div><p class="eyebrow">23 noyabr, dushanba</p><h1>Maydon bron qilish</h1></div>
+        <div><p class="eyebrow">23 noyabr, dushanba</p><h1 id="captainWelcome">Maydon bron qilish</h1></div>
         <button class="primary-button" id="roleBooking"><svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5Z"/></svg>Yangi bron</button>
       </section>
       <section class="stats captain-stats">
         <article class="stat-card"><div class="stat-icon green"><svg viewBox="0 0 24 24"><path d="M19 4h-1V2h-2v2H8V2H6v2H5a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3Zm1 15H4v-9h16v9Z"/></svg></div><div><p>Jami bronlar</p><strong>12</strong><small>bu oy</small></div></article>
         <article class="stat-card"><div class="stat-icon blue"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 11h5v-2h-5V6h-2v7h-4v2h6v-2Z"/></svg></div><div><p>Yaqin bron</p><strong>23 noyabr</strong><small>08:00–09:00</small></div></article>
-        <article class="stat-card"><div class="stat-icon orange"><svg viewBox="0 0 24 24"><path d="M12 2 2 7l10 5 10-5-10-5Zm-8 8v6l8 4 8-4v-6l-8 4-8-4Z"/></svg></div><div><p>Jamoa</p><strong>Yulduzlar</strong><small>11 futbolchi</small></div></article>
+        <article class="stat-card"><div class="stat-icon orange"><svg viewBox="0 0 24 24"><path d="M12 2 2 7l10 5 10-5-10-5Zm-8 8v6l8 4 8-4v-6l-8 4-8-4Z"/></svg></div><div><p>Jamoa</p><strong class="captain-team-name">Jamoa</strong><small>Shaxsiy jamoa hisobingiz</small></div></article>
       </section>
       <div class="policy-banner"><span>!</span><div><strong>Bron qoidalari</strong><p>Avans 2 soat ichida tushmasa bron bekor bo‘ladi. 24 soatdan kam qolgan bekor qilishda avans qaytarilmaydi.</p></div></div>
       <section class="role-grid">
@@ -1155,11 +1165,21 @@ const roleViews = {
 };
 
 function switchRole(role) {
+  if (publicAccount && (!isLoggedIn || role !== "captain")) return;
   const view = roleViews[role];
   content.innerHTML = view.html;
-  profileName.textContent = view.name;
+  const isPersonalCaptain = role === "captain" && publicAccount;
+  profileName.textContent = isPersonalCaptain ? publicAccount.name : view.name;
   profileRole.textContent = view.role;
-  profileAvatar.textContent = view.avatar;
+  profileAvatar.textContent = isPersonalCaptain
+    ? publicAccount.name.split(/\s+/).map((word) => word[0]).join("").slice(0, 2).toUpperCase()
+    : view.avatar;
+  if (isPersonalCaptain) {
+    const welcome = document.getElementById("captainWelcome");
+    const teamName = document.querySelector(".captain-team-name");
+    if (welcome) welcome.textContent = `Xush kelibsiz, ${publicAccount.name}!`;
+    if (teamName) teamName.textContent = publicAccount.team || "Jamoangiz";
+  }
   roleMenu.querySelectorAll("button").forEach((button) =>
     button.classList.toggle("selected", button.dataset.role === role)
   );
@@ -1247,8 +1267,18 @@ roleMenu.querySelectorAll("[data-role]").forEach((button) => {
 });
 
 function openHashPage() {
+  if (isLoggedIn && publicAccount && window.location.hash && window.location.hash !== "#dashboard") {
+    window.location.hash = "#dashboard";
+    return;
+  }
   const routes = {
-    "#dashboard": { render: () => { content.innerHTML = dashboardTemplate; }, label: "#dashboard" },
+    "#dashboard": {
+      render: () => {
+        if (isLoggedIn && publicAccount) switchRole("captain");
+        else content.innerHTML = dashboardTemplate;
+      },
+      label: "#dashboard"
+    },
     "#fields": { render: renderFields, label: "#fields" },
     "#bookings": { render: renderBookings, label: "#bookings" },
     "#customers": { render: renderCustomers, label: "#customers" },

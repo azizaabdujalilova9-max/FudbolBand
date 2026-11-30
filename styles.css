@@ -108,6 +108,7 @@ body.auth-open { overflow: hidden; }
   text-decoration: none; font-size: 14px; font-weight: 600;
 }
 .nav-item svg { width: 20px; fill: currentColor; }
+.nav-item[hidden], .role-menu button[hidden] { display: none !important; }
 .nav-item.active { color: var(--green-dark); background: var(--green-soft); }
 .nav-item:hover { background: #f4f7f5; color: var(--green-dark); }
 .sidebar-footer {
