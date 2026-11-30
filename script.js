@@ -552,32 +552,34 @@ document.getElementById("refundForm").addEventListener("submit", (event) => {
   showToast(`${formatSum(amount)} so‘m qaytarildi`);
 });
 
-document.getElementById("paymentForm").addEventListener("submit", (event) => {
+document.getElementById("paymentForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   const customer = document.getElementById("paymentCustomer").value.trim();
   const booking = document.getElementById("paymentBooking").value.trim();
   const amount = Number(document.getElementById("paymentAmount").value);
-  const date = document.getElementById("paymentDate").value;
   const type = document.querySelector('input[name="paymentType"]:checked')?.value || "paid";
   const method = document.querySelector('input[name="drawerPaymentMethod"]:checked')?.value || "offline";
   if (!customer || !booking || !Number.isFinite(amount) || amount <= 0) {
     showToast("To‘lov ma’lumotlarini to‘ldiring");
     return;
   }
-  paymentRecords.push({
-    id: `MB-${Date.now()}`,
-    customer,
-    booking,
-    amount,
-    type,
-    date,
-    method
-  });
-  localStorage.setItem(PAYMENT_STORAGE_KEY, JSON.stringify(paymentRecords));
-  event.currentTarget.reset();
-  closeDrawer();
-  renderPayments();
-  showToast(type === "paid" ? "To‘liq to‘lov saqlandi" : "Avans saqlandi");
+  try {
+    await apiRequest("/api/admin/payments", {
+      method: "POST",
+      body: JSON.stringify({
+        reference: booking,
+        amount,
+        payment_type: type,
+        method
+      })
+    });
+    event.currentTarget.reset();
+    closeDrawer();
+    await renderPayments();
+    showToast(type === "paid" ? "To‘liq to‘lov saqlandi" : "Avans saqlandi");
+  } catch (error) {
+    showToast(error.message);
+  }
 });
 
 const dashboardTemplate = content.innerHTML;
@@ -651,35 +653,52 @@ async function renderBookings() {
   }
 }
 
-function renderCustomers() {
-  content.innerHTML = `
-    <section class="page-heading"><div><p class="eyebrow">Mijozlar bazasi</p><h1>Mijozlar</h1></div><button class="primary-button" id="addCustomer">Mijoz qo‘shish</button></section>
-    <section class="stats customer-stats">
-      <article class="stat-card"><div class="stat-icon green"><svg viewBox="0 0 24 24"><path d="M16 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM8 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm8 1c-3.7 0-6 1.9-6 4v3h12v-3c0-2.1-2.3-4-6-4ZM8 14c-3.3 0-6 1.7-6 4v2h6v-3c0-1.1.4-2.1 1-3Z"/></svg></div><div><p>Jami mijozlar</p><strong>148</strong><small>bu oy +12</small></div></article>
-      <article class="stat-card"><div class="stat-icon blue"><svg viewBox="0 0 24 24"><path d="M12 2 2 7l10 5 10-5-10-5Zm-8 8v6l8 4 8-4v-6l-8 4-8-4Z"/></svg></div><div><p>Faol jamoalar</p><strong>36</strong><small>5 ta bloklangan</small></div></article>
-      <article class="stat-card"><div class="stat-icon orange"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 11h5v-2h-5V6h-2v7H7v2h6v-2Z"/></svg></div><div><p>Kelmaganlar</p><strong>9</strong><small>bu hafta</small></div></article>
-    </section>
-    <section class="panel module-panel"><div class="module-toolbar"><div><h2>Jamoalar va mijozlar</h2></div><select id="customerFilter"><option value="all">Barchasi</option><option value="blocked">Bloklangan</option><option value="active">Faol</option></select></div>
-      <div class="data-table customer-table">
-        <div class="table-head"><span>Mijoz</span><span>Telefon</span><span>Bronlar</span><span>Kelmagan</span><span>Holat</span><span></span></div>
-        ${[
-          ["Yulduzlar FC", "+998 90 123 45 67", "12", "0", "active", "Faol"],
-          ["Olmos jamoasi", "+998 93 555 22 11", "8", "1", "active", "Faol"],
-          ["Vortex team", "+998 99 100 20 30", "6", "3", "blocked", "Bloklangan"],
-          ["Akmal Jo‘rayev", "+998 91 444 33 22", "4", "0", "active", "Faol"]
-          ,
-          ...customerRecords.map((customer) => [
-            customer.name,
-            customer.phone,
-            String(customer.bookings || 0),
-            String(customer.misses || 0),
-            customer.blocked ? "blocked" : "active",
-            customer.blocked ? "Bloklangan" : "Faol"
-          ])
-        ].map(row => `<div class="table-row" data-status="${row[4]}" data-search-row><strong>${row[0]}</strong><span>${row[1]}</span><span>${row[2]}</span><span class="${row[3] === "3" ? "miss-count" : ""}">${row[3]} marta</span><span class="status ${row[4] === "blocked" ? "absent-status" : "paid"}">${row[5]}</span><button class="text-button" data-view-customer data-phone="${row[1]}">Profil</button></div>`).join("")}
-      </div>
-    </section>`;
-  bindModuleActions();
+async function renderCustomers() {
+  content.innerHTML = '<section class="page-heading"><div><p class="eyebrow">Mijozlar bazasi</p><h1>Mijozlar</h1></div><button class="primary-button" id="addCustomer">Mijoz qo‘shish</button></section><section class="panel module-panel"><p>Mijozlar yuklanmoqda…</p></section>';
+  try {
+    const result = await apiRequest("/api/admin/customers");
+    const customers = result.customers;
+    content.innerHTML = `
+      <section class="page-heading"><div><p class="eyebrow">Mijozlar bazasi</p><h1>Mijozlar</h1></div><button class="primary-button" id="addCustomer">Mijoz qo‘shish</button></section>
+      <section class="stats customer-stats">
+        <article class="stat-card"><div><p>Jami mijozlar</p><strong>${customers.length}</strong><small>server bazasida</small></div></article>
+        <article class="stat-card"><div><p>Jami bronlar</p><strong>${customers.reduce((sum, customer) => sum + customer.bookings, 0)}</strong><small>barcha mijozlardan</small></div></article>
+      </section>
+      <section class="panel module-panel"><div class="module-toolbar"><div><h2>Mijozlar ro‘yxati</h2></div></div>
+        <div class="data-table customer-table">
+          <div class="table-head"><span>Mijoz</span><span>Jamoa</span><span>Telefon</span><span>Bronlar</span><span></span><span>Amal</span></div>
+          ${customers.map((customer) => `
+            <div class="table-row" data-search-row data-customer-id="${customer.id}">
+              <strong>${escapeHtml(customer.name)}</strong><span>${escapeHtml(customer.team || "—")}</span>
+              <span>${escapeHtml(customer.phone)}</span><span>${customer.bookings}</span>
+              <button class="text-button" data-edit-customer>Mijozni tahrirlash</button>
+              <button class="text-button danger-text" data-delete-customer>O‘chirish</button>
+            </div>`).join("") || "<p>Hozircha mijoz yo‘q.</p>"}
+        </div>
+      </section>`;
+    bindModuleActions();
+    content.querySelectorAll("[data-edit-customer]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const row = button.closest("[data-customer-id]");
+        const customer = customers.find((item) => item.id === Number(row.dataset.customerId));
+        if (customer) openGenericDrawer("customer", null, customer);
+      });
+    });
+    content.querySelectorAll("[data-delete-customer]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const row = button.closest("[data-customer-id]");
+        try {
+          await apiRequest(`/api/admin/customers/${row.dataset.customerId}`, { method: "DELETE" });
+          await renderCustomers();
+          showToast("Mijoz o‘chirildi");
+        } catch (error) {
+          showToast(error.message);
+        }
+      });
+    });
+  } catch (error) {
+    content.innerHTML = `<section class="page-heading"><div><h1>Mijozlar</h1></div></section><section class="panel module-panel">${escapeHtml(error.message)}</section>`;
+  }
 }
 
 function exportCsv() {
@@ -787,28 +806,51 @@ function openFeedbackDrawer() {
   }
 }
 
-function renderPayments() {
-  const totals = calculatePayments();
-  content.innerHTML = `
-    <section class="page-heading"><div><p class="eyebrow">Moliyaviy nazorat</p><h1>To‘lovlar</h1></div><button class="primary-button" id="recordPayment">To‘lov qo‘shish</button></section>
-    <section class="stats">
-      <article class="stat-card"><div class="stat-icon green"><svg viewBox="0 0 24 24"><path d="M21 4H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Zm-18 2h18v3H3V6Zm18 12H3v-7h18v7Z"/></svg></div><div><p>Bugungi tushum</p><strong id="dynamicTodayRevenue">${formatSum(totals.todayRevenue)}</strong><small>so‘m</small></div></article>
-      <article class="stat-card"><div class="stat-icon orange"><svg viewBox="0 0 24 24"><path d="M21 4H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Zm-18 2h18v3H3V6Zm18 12H3v-7h18v7Z"/></svg></div><div><p>Kutilayotgan avans</p><strong id="dynamicPendingAdvance">${formatSum(totals.pendingAdvance)}</strong><small>so‘m</small></div></article>
-      <article class="stat-card"><div class="stat-icon blue"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 11h5v-2h-5V6h-2v7H7v2h6v-2Z"/></svg></div><div><p>Haftalik tushum</p><strong id="dynamicWeeklyRevenue">${formatSum(totals.weeklyRevenue)}</strong><small>so‘m · to‘lovlardan</small></div></article>
-    </section>
-    <section class="panel module-panel"><div class="module-toolbar"><div><h2>Oxirgi to‘lovlar</h2></div><div class="export-actions"><button class="secondary-button" id="exportPayments">Excel/CSV</button><select id="paymentFilter"><option value="all">Barchasi</option><option value="advance">Avans</option><option value="paid">To‘liq</option></select></div></div>
-      <div class="data-table payment-table">
-        <div class="table-head"><span>Mijoz</span><span>Bron</span><span>Summa</span><span>To‘lov turi</span><span>Holat</span><span></span></div>
-        ${[...paymentRecords].reverse().map(payment => `
-          <div class="table-row" data-status="${payment.type}" data-search-row>
-            <strong>${payment.customer}</strong><span>${payment.booking}</span><span>${formatSum(payment.amount)} so‘m</span>
-            <span>${payment.type === "paid" ? "To‘liq" : payment.type === "advance" ? "Avans" : "Qaytarilgan"}</span>
-            <span class="status ${payment.type}">${payment.type === "refunded" ? "Qaytarilgan" : "To‘langan"}</span>
-            <span class="export-actions"><button class="text-button" data-view-payment>Chek</button>${payment.type !== "refunded" ? '<button class="text-button danger-text" data-refund-payment>Qaytarish</button>' : ""}</span>
-          </div>`).join("")}
-      </div>
-    </section>`;
-  bindModuleActions();
+async function renderPayments() {
+  content.innerHTML = '<section class="page-heading"><div><p class="eyebrow">Moliyaviy nazorat</p><h1>To‘lovlar</h1></div><button class="primary-button" id="recordPayment">To‘lov qo‘shish</button></section><section class="panel module-panel"><p>To‘lovlar yuklanmoqda…</p></section>';
+  try {
+    const [result, summary] = await Promise.all([
+      apiRequest("/api/admin/payments"),
+      apiRequest("/api/admin/summary")
+    ]);
+    paymentRecords = result.payments.map((payment) => ({
+      id: payment.id,
+      booking: payment.reference,
+      customer: payment.customer_name,
+      amount: payment.amount,
+      type: payment.payment_type,
+      method: payment.method,
+      date: payment.created_at.slice(0, 10),
+      status: payment.status
+    }));
+    content.innerHTML = `
+      <section class="page-heading"><div><p class="eyebrow">Moliyaviy nazorat</p><h1>To‘lovlar</h1></div><button class="primary-button" id="recordPayment">To‘lov qo‘shish</button></section>
+      <section class="stats">
+        <article class="stat-card"><div><p>Bugungi tushum</p><strong>${formatSum(summary.today_payments)}</strong><small>so‘m · real to‘lovlar</small></div></article>
+        <article class="stat-card"><div><p>Jami to‘lovlar</p><strong>${formatSum(summary.payments)}</strong><small>so‘m · tasdiqlangan</small></div></article>
+        <article class="stat-card"><div><p>To‘lov yozuvlari</p><strong>${paymentRecords.length}</strong><small>server bazasida</small></div></article>
+      </section>
+      <section class="panel module-panel"><div class="module-toolbar"><div><h2>To‘lovlar ro‘yxati</h2></div><div class="export-actions"><button class="secondary-button" id="exportPayments">Excel/CSV</button><select id="paymentFilter"><option value="all">Barchasi</option><option value="advance">Avans</option><option value="paid">To‘liq</option></select></div></div>
+        <div class="data-table payment-table">
+          <div class="table-head"><span>Mijoz</span><span>Bron</span><span>Summa</span><span>To‘lov turi</span><span>Sana</span><span>Chek</span></div>
+          ${paymentRecords.map((payment) => `
+            <div class="table-row" data-status="${payment.type}" data-search-row>
+              <strong>${escapeHtml(payment.customer)}</strong><span>${escapeHtml(payment.booking)}</span><span>${formatSum(payment.amount)} so‘m</span>
+              <span>${payment.type === "paid" ? "To‘liq" : "Avans"}</span><span>${escapeHtml(payment.date)}</span>
+              <button class="text-button" data-view-payment="${payment.id}">Chek / PDF</button>
+            </div>`).join("") || "<p>Hozircha to‘lov yozuvi yo‘q.</p>"}
+        </div>
+      </section>`;
+    bindModuleActions();
+    content.querySelectorAll("[data-view-payment]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const payment = paymentRecords.find((item) => item.id === Number(button.dataset.viewPayment));
+        if (payment) printReceipt(payment);
+      });
+    });
+  } catch (error) {
+    content.innerHTML = `<section class="page-heading"><div><h1>To‘lovlar</h1></div></section><section class="panel module-panel">${escapeHtml(error.message)}</section>`;
+  }
 }
 
 function bindModuleActions() {
@@ -816,13 +858,29 @@ function bindModuleActions() {
   document.getElementById("addField")?.addEventListener("click", () => openGenericDrawer("field"));
   document.getElementById("addCustomer")?.addEventListener("click", () => openGenericDrawer("customer"));
   document.getElementById("exportPayments")?.addEventListener("click", exportCsv);
-  document.getElementById("recordPayment")?.addEventListener("click", () => {
-    const paymentDrawer = document.getElementById("paymentDrawer");
-    document.getElementById("paymentBooking").value = nextBookingReference();
-    document.getElementById("paymentDate").value = localDateKey(new Date());
-    paymentDrawer.classList.add("open");
-    paymentDrawer.setAttribute("aria-hidden", "false");
-    overlay.classList.add("show");
+  document.getElementById("recordPayment")?.addEventListener("click", async () => {
+    try {
+      const { bookings } = await apiRequest("/api/admin/bookings");
+      const activeBookings = bookings.filter((booking) => booking.status !== "cancelled");
+      const bookingSelect = document.getElementById("paymentBooking");
+      bookingSelect.innerHTML = '<option value="">Bronni tanlang</option>' +
+        activeBookings.map((booking) => `<option value="${escapeHtml(booking.reference)}" data-customer="${escapeHtml(booking.customer_name)}">${escapeHtml(booking.reference)} · ${escapeHtml(booking.customer_name)}</option>`).join("");
+      bookingSelect.onchange = () => {
+        document.getElementById("paymentCustomer").value =
+          bookingSelect.selectedOptions[0]?.dataset.customer || "";
+      };
+      if (!activeBookings.length) {
+        showToast("To‘lov yozish uchun avval bron so‘rovi bo‘lishi kerak");
+        return;
+      }
+      const paymentDrawer = document.getElementById("paymentDrawer");
+      document.getElementById("paymentDate").value = localDateKey(new Date());
+      paymentDrawer.classList.add("open");
+      paymentDrawer.setAttribute("aria-hidden", "false");
+      overlay.classList.add("show");
+    } catch (error) {
+      showToast(error.message);
+    }
   });
   document.querySelectorAll("[data-edit-field]").forEach((button) => button.addEventListener("click", () => {
     const fieldId = Number(button.closest("[data-field-id]")?.dataset.fieldId);

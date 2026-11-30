@@ -604,6 +604,13 @@ def create_app(test_config=None):
                 "SELECT COALESCE(SUM(amount), 0) FROM bookings WHERE booking_date = ? AND status = 'confirmed'",
                 (today,),
             ).fetchone()[0],
+            today_payments=db.execute(
+                """
+                SELECT COALESCE(SUM(amount), 0) FROM payments
+                WHERE status = 'paid' AND substr(created_at, 1, 10) = ?
+                """,
+                (today,),
+            ).fetchone()[0],
         )
 
     @app.get("/api/admin/bookings")
@@ -657,8 +664,11 @@ def create_app(test_config=None):
         night_price = data.get("night_price")
         address = str(data.get("address", "")).strip()
         image_url = str(data.get("image_url", "")).strip()
+        active = data.get("active", True)
         if not name or not field_type:
             return jsonify(error="Maydon nomi va turini kiriting."), 400
+        if not isinstance(active, bool):
+            return jsonify(error="Maydon holati noto‘g‘ri."), 400
         if image_url and not image_url.startswith("https://"):
             return jsonify(error="Rasm havolasi https:// bilan boshlanishi kerak."), 400
         try:
@@ -672,8 +682,8 @@ def create_app(test_config=None):
             cursor = get_db().execute(
                 """
                 INSERT INTO fields (
-                    name, field_type, day_price, night_price, amenities, address, image_url
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    name, field_type, day_price, night_price, amenities, address, image_url, active
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     name,
@@ -683,6 +693,7 @@ def create_app(test_config=None):
                     _json(data.get("amenities", [])),
                     address,
                     image_url,
+                    int(active),
                 ),
             )
             get_db().commit()
