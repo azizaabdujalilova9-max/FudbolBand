@@ -26,6 +26,27 @@ function localDateKey(date) {
   return `${year}-${month}-${day}`;
 }
 
+function renderPublicHome() {
+  content.innerHTML = roleViews.captain.html;
+  profileName.textContent = "Mehmon";
+  profileRole.textContent = "Ro‘yxatdan o‘tmasdan ko‘rish";
+  profileAvatar.textContent = "M";
+  const welcome = document.getElementById("captainWelcome");
+  if (welcome) welcome.textContent = "Maydon va bo‘sh vaqtni tanlang";
+  const teamName = document.querySelector(".captain-team-name");
+  if (teamName) teamName.textContent = "Ro‘yxatdan keyin";
+  const ownBookings = document.getElementById("ownBookingList");
+  if (ownBookings) ownBookings.innerHTML = "<p>So‘rov yuborgandan so‘ng bronlaringiz shu yerda ko‘rinadi.</p>";
+  const count = document.getElementById("guestBookingCount");
+  if (count) count.textContent = "—";
+  const next = document.getElementById("guestNextBooking");
+  if (next) next.textContent = "Kiring";
+  const eyebrow = content.querySelector(".page-heading .eyebrow");
+  if (eyebrow) eyebrow.textContent = formatUzCalendarDate(new Date(), true);
+  bindRoleActions();
+  renderPublicAvailability();
+}
+
 function formatUzCalendarDate(date, includeWeekday = false) {
   const months = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"];
   const weekdays = ["yakshanba", "dushanba", "seshanba", "chorshanba", "payshanba", "juma", "shanba"];
@@ -140,8 +161,12 @@ function openDrawer(field, time) {
   document.getElementById("customerName").value = publicAccount?.name || "";
   document.getElementById("phoneNumber").value = publicAccount?.phone || "";
   document.getElementById("teamName").value = publicAccount?.team || "";
-  document.getElementById("backupPhoneNumber").value = publicAccount.backupPhone || "";
+  document.getElementById("backupPhoneNumber").value = "";
   if (field) document.getElementById("fieldSelect").value = field;
+  const dateInput = document.getElementById("bookingDate");
+  const availabilityDate = document.getElementById("availabilityDate");
+  dateInput.value = availabilityDate?.value || localDateKey(new Date());
+  dateInput.min = localDateKey(new Date());
   if (time) {
     const timeSelect = document.getElementById("timeSelect");
     for (const option of timeSelect.options) {
@@ -214,9 +239,8 @@ function hideAuthScreen() {
   document.getElementById("dashboard").inert = false;
 }
 
-showAuthScreen("register");
 
-function openGenericDrawer(type, existingField = null) {
+function openGenericDrawer(type, existingField = null, existingCustomer = null) {
   const genericDrawer = document.getElementById("genericDrawer");
   const form = document.getElementById("genericForm");
   const title = document.getElementById("genericTitle");
@@ -232,14 +256,19 @@ function openGenericDrawer(type, existingField = null) {
       <label>Turi<select name="fieldType" required><option ${existingField?.type === "Ochiq maydon" ? "selected" : ""}>Ochiq maydon</option><option ${existingField?.type === "Qoplangan maydon" ? "selected" : ""}>Qoplangan maydon</option></select></label>
       <label>Kunduzi narxi (so‘m)<input name="dayPrice" type="number" min="1000" step="1000" value="${existingField?.dayPrice ?? 250000}" required /></label>
       <label>Kecha narxi (so‘m)<input name="nightPrice" type="number" min="1000" step="1000" value="${existingField?.nightPrice ?? 350000}" required /></label>
+      <label>Manzil<input name="address" type="text" maxlength="160" value="${escapeHtml(existingField?.address || "")}" placeholder="Manzilni kiriting" /></label>
+      <label>Maydon rasmi (https:// havola)<input name="imageUrl" type="url" value="${escapeHtml(existingField?.image_url || "")}" placeholder="https://..." /></label>
+      <label class="auth-agreement"><input name="active" type="checkbox" ${existingField?.active === false ? "" : "checked"} /><span>Mehmonlar uchun ochiq (ta’mirda bo‘lsa belgini olib tashlang)</span></label>
       <button class="primary-button wide" type="submit">${existingField ? "O‘zgarishlarni saqlash" : "Maydonni qo‘shish"}</button>`;
   } else {
-    eyebrow.textContent = "Yangi mijoz";
-    title.textContent = "Mijoz qo‘shish";
+    eyebrow.textContent = existingCustomer ? "Mijoz ma’lumotlari" : "Yangi mijoz";
+    title.textContent = existingCustomer ? "Mijozni tahrirlash" : "Mijoz qo‘shish";
+    form.dataset.customerId = existingCustomer?.id || "";
     form.innerHTML = `
-      <label>Mijoz yoki jamoa nomi<input name="name" type="text" placeholder="Masalan: Yulduzlar FC" required /></label>
-      <label>Telefon raqami<input name="phone" type="tel" placeholder="+998 90 000 00 00" required /></label>
-      <button class="primary-button wide" type="submit">Mijozni qo‘shish</button>`;
+      <label>Mijoz ismi<input name="name" type="text" value="${escapeHtml(existingCustomer?.name || "")}" placeholder="Masalan: Sardor Bozorov" required /></label>
+      <label>Jamoa nomi<input name="team" type="text" value="${escapeHtml(existingCustomer?.team || "")}" placeholder="Masalan: Yulduzlar FC" /></label>
+      <label>Telefon raqami<input name="phone" type="tel" value="${escapeHtml(existingCustomer?.phone || "")}" placeholder="+998 90 000 00 00" required /></label>
+      <button class="primary-button wide" type="submit">${existingCustomer ? "O‘zgarishlarni saqlash" : "Mijozni qo‘shish"}</button>`;
   }
 
   genericDrawer.classList.add("open");
@@ -321,12 +350,42 @@ form.addEventListener("submit", async (event) => {
     closeDrawer();
     form.reset();
     document.getElementById("bookingDate").value = localDateKey(new Date());
+    showBookingReceipt(result.booking);
     await renderOwnBookings();
+    if (currentRole === "admin") await renderAdminDashboard();
     showToast(`Bron so‘rovi yuborildi · ${result.booking.reference}`);
   } catch (error) {
     showToast(error.message);
   }
 });
+
+function showBookingReceipt(booking) {
+  const modal = document.getElementById("receiptModal");
+  const details = document.getElementById("receiptDetails");
+  const rows = [
+    ["Bron kodi", booking.reference],
+    ["Maydon", booking.field],
+    ["Sana", booking.date],
+    ["Vaqt", booking.time],
+    ["Jamoa", booking.team],
+    ["Mijoz", booking.customer],
+    ["Telefon", booking.phone],
+    ["Taxminiy summa", `${formatSum(booking.amount)} so‘m`]
+  ];
+  details.innerHTML = rows.map(([label, value]) => `
+    <div><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>
+  `).join("");
+  modal.hidden = false;
+  document.getElementById("closeReceipt").focus();
+}
+
+function closeBookingReceipt() {
+  document.getElementById("receiptModal").hidden = true;
+}
+
+document.getElementById("closeReceipt").addEventListener("click", closeBookingReceipt);
+document.getElementById("closeReceiptAction").addEventListener("click", closeBookingReceipt);
+document.getElementById("printReceipt").addEventListener("click", () => window.print());
 
 document.getElementById("feedbackForm").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -442,7 +501,10 @@ document.getElementById("genericForm").addEventListener("submit", async (event) 
           name,
           field_type: String(formData.get("fieldType") || ""),
           day_price: Number(formData.get("dayPrice")),
-          night_price: Number(formData.get("nightPrice"))
+          night_price: Number(formData.get("nightPrice")),
+          address: String(formData.get("address") || ""),
+          image_url: String(formData.get("imageUrl") || ""),
+          active: formData.get("active") === "on"
         })
       });
       await loadServerFields();
@@ -455,19 +517,18 @@ document.getElementById("genericForm").addEventListener("submit", async (event) 
   } else {
     const name = String(formData.get("name") || "").trim();
     const phone = String(formData.get("phone") || "").trim();
-    if (!name || !phone) return;
-    const exists = customerRecords.some((customer) =>
-      customer.phone.replace(/\s/g, "") === phone.replace(/\s/g, "")
-    );
-    if (exists) {
-      showToast("Bu mijoz allaqachon mavjud");
-      return;
+    const customerId = event.currentTarget.dataset.customerId;
+    try {
+      await apiRequest(customerId ? `/api/admin/customers/${customerId}` : "/api/admin/customers", {
+        method: customerId ? "PUT" : "POST",
+        body: JSON.stringify({ name, phone, team: String(formData.get("team") || "") })
+      });
+      closeDrawer();
+      await renderCustomers();
+      showToast(customerId ? "Mijoz ma’lumotlari yangilandi" : "Yangi mijoz qo‘shildi");
+    } catch (error) {
+      showToast(error.message);
     }
-    customerRecords.push({ name, phone, bookings: 0, misses: 0, blocked: false });
-    localStorage.setItem(CUSTOMER_STORAGE_KEY, JSON.stringify(customerRecords));
-    closeDrawer();
-    renderCustomers();
-    showToast("Yangi mijoz qo‘shildi");
   }
 });
 
@@ -521,7 +582,8 @@ document.getElementById("paymentForm").addEventListener("submit", (event) => {
 
 const dashboardTemplate = content.innerHTML;
 
-function renderFields() {
+async function renderFields() {
+  await loadServerFields();
   content.innerHTML = `
     <section class="page-heading"><div><p class="eyebrow">Maydonlar boshqaruvi</p><h1>Maydonlar</h1></div><button class="primary-button" id="addField">Maydon qo‘shish</button></section>
     <section class="field-extra-info">
@@ -540,8 +602,8 @@ function renderFields() {
     <section class="module-grid field-grid">
       ${fieldRecords.map((field, i) => `
         <article class="panel field-card" data-search-row data-field-id="${field.id}">
-          <div class="field-preview"><span>${i + 1}</span><small>${escapeHtml(field.type)}</small></div>
-          <div class="field-card-body"><div><h2>${escapeHtml(field.name)}</h2><p>Kunduz: ${formatSum(field.dayPrice)} · Kecha: ${formatSum(field.nightPrice)} so‘m/soat</p></div><span class="status paid">Faol</span></div>
+          <div class="field-preview" ${field.image_url ? `style="background-image:url('${escapeHtml(field.image_url)}')"` : ""}><span>${i + 1}</span><small>${escapeHtml(field.type)}</small></div>
+          <div class="field-card-body"><div><h2>${escapeHtml(field.name)}</h2><p>${field.active ? `Kunduz: ${formatSum(field.dayPrice)} · Kecha: ${formatSum(field.nightPrice)} so‘m/soat` : "Ta’mirda · bron uchun yopiq"}</p><small>${escapeHtml(field.address || "Manzil kiritilmagan")}</small></div><span class="status ${field.active ? "paid" : "absent-status"}">${field.active ? "Faol" : "Ta’mirda"}</span></div>
           <div class="field-amenities">${(field.amenities || []).map((item) => `<span>${escapeHtml(item)}</span>`).join("")}</div>
           <div class="field-actions"><button class="secondary-button" data-edit-field>Sozlash</button><button class="text-button" data-delete-field>O‘chirish</button></div>
         </article>`).join("")}
@@ -816,23 +878,13 @@ function bindModuleActions() {
 document.querySelectorAll(".nav-item").forEach((item) => {
   item.addEventListener("click", (event) => {
     event.preventDefault();
-    document.querySelectorAll(".nav-item").forEach((link) => link.classList.remove("active"));
-    item.classList.add("active");
     const target = item.getAttribute("href");
-    if (target === "#dashboard") content.innerHTML = dashboardTemplate;
-    if (target === "#fields") renderFields();
-    if (target === "#bookings") renderBookings();
-    if (target === "#customers") renderCustomers();
-    if (target === "#payments") renderPayments();
-    if (target === "#feedbacks") renderFeedbacks();
-    if (target === "#dashboard") {
-      document.querySelectorAll(".slot.available").forEach(slot =>
-        slot.addEventListener("click", () => openDrawer(slot.dataset.field, slot.dataset.time))
-      );
-      document.getElementById("openBooking")?.addEventListener("click", () => openDrawer());
-      const todayRevenue = document.getElementById("todayRevenue");
-      if (todayRevenue) todayRevenue.textContent = formatSum(calculatePayments().todayRevenue);
+    if (target !== "#dashboard" && (!isLoggedIn || currentRole !== "admin")) {
+      showToast("Bu bo‘lim administrator uchun");
+      return;
     }
+    if (window.location.hash === target) openHashPage();
+    else window.location.hash = target;
     if (window.innerWidth <= 760) closeDrawer();
   });
 });
@@ -877,14 +929,17 @@ function escapeHtml(value) {
 }
 
 async function loadServerFields() {
-  const result = await apiRequest("/api/fields");
+  const result = await apiRequest(currentRole === "admin" ? "/api/admin/fields" : "/api/fields");
   fieldRecords = result.fields.map((field) => ({
     id: field.id,
     name: field.name,
     type: field.field_type,
     dayPrice: field.day_price,
     nightPrice: field.night_price,
-    amenities: field.amenities
+    amenities: field.amenities,
+    address: field.address,
+    image_url: field.image_url,
+    active: Boolean(field.active)
   }));
   const fieldSelect = document.getElementById("fieldSelect");
   if (fieldSelect) {
@@ -893,6 +948,68 @@ async function loadServerFields() {
       fieldRecords.map((field) => `<option value="${escapeHtml(field.name)}">${escapeHtml(field.name)}</option>`).join("");
     if (fieldRecords.some((field) => field.name === selected)) fieldSelect.value = selected;
     updateBookingAmenities();
+  }
+}
+
+async function renderPublicAvailability() {
+  const grid = document.getElementById("publicFieldCards");
+  if (!grid) return;
+  const dateInput = document.getElementById("availabilityDate");
+  if (dateInput) {
+    dateInput.min = localDateKey(new Date());
+    if (!dateInput.value) dateInput.value = localDateKey(new Date());
+    if (dateInput.dataset.refreshBound !== "true") {
+      dateInput.addEventListener("change", renderPublicAvailability);
+      dateInput.dataset.refreshBound = "true";
+    }
+  }
+  const selectedDate = dateInput?.value || localDateKey(new Date());
+  try {
+    const result = await apiRequest(`/api/availability?date=${encodeURIComponent(selectedDate)}`);
+    const allFields = result.fields.map((field) => ({
+      id: field.id,
+      name: field.name,
+      type: field.field_type,
+      dayPrice: field.day_price,
+      nightPrice: field.night_price,
+      amenities: field.amenities,
+      address: field.address,
+      image_url: field.image_url,
+      active: Boolean(field.active)
+    }));
+    fieldRecords = allFields;
+    const select = document.getElementById("fieldSelect");
+    if (select) {
+      const current = select.value;
+      select.innerHTML = '<option value="">Maydonni tanlang</option>' +
+        allFields.map((field) => `<option value="${escapeHtml(field.name)}">${escapeHtml(field.name)}</option>`).join("");
+      if (allFields.some((field) => field.name === current)) select.value = current;
+    }
+    grid.innerHTML = allFields.map((field) => `
+      <article class="public-field-card">
+        <div class="public-field-image" ${field.image_url ? `style="background-image:url('${escapeHtml(field.image_url)}')"` : ""}>
+          <span>${escapeHtml(field.type)}</span>
+        </div>
+        <div class="public-field-copy">
+          <div class="public-field-heading"><h3>${escapeHtml(field.name)}</h3><span>${formatSum(field.dayPrice)} / ${formatSum(field.nightPrice)} so‘m/soat</span></div>
+          <p>${escapeHtml(field.address || "Manzilni operator bilan aniqlashtiring")}</p>
+          <div class="field-amenities">${(field.amenities || []).map((amenity) => `<span>${escapeHtml(amenity)}</span>`).join("")}</div>
+          <div class="public-slot-grid">
+            ${field.slots.map((slot) => {
+              const status = slot.status;
+              const available = status === "available";
+              const label = available ? "Bo‘sh · bron qilish" : status === "pending" ? "So‘rov bor" : "Band";
+              return `<button type="button" class="public-slot ${available ? "is-available" : status === "pending" ? "is-pending" : "is-booked"}" data-public-field="${escapeHtml(field.name)}" data-public-time="${escapeHtml(slot.time)}" ${available ? "" : "disabled"}><strong>${escapeHtml(slot.time)}</strong><small>${label}</small></button>`;
+            }).join("")}
+          </div>
+        </div>
+      </article>
+    `).join("") || '<p class="availability-empty">Hozircha mehmonlar uchun maydon mavjud emas.</p>';
+    grid.querySelectorAll("[data-public-field]").forEach((button) =>
+      button.addEventListener("click", () => openDrawer(button.dataset.publicField, button.dataset.publicTime))
+    );
+  } catch (error) {
+    grid.innerHTML = `<p class="availability-empty">${escapeHtml(error.message)}</p>`;
   }
 }
 
@@ -958,6 +1075,10 @@ async function renderAdminDashboard() {
     ]);
     const pendingCount = document.getElementById("pendingCount");
     if (pendingCount) pendingCount.textContent = String(summary.pending);
+    const todayBookings = document.getElementById("adminTodayBookings");
+    if (todayBookings) todayBookings.textContent = String(summary.today_bookings);
+    const todayRevenue = document.getElementById("adminTodayRevenue");
+    if (todayRevenue) todayRevenue.textContent = formatSum(summary.today_estimated_revenue);
     if (requestList) {
       const pendingBookings = bookingResult.bookings.filter((booking) => booking.status === "pending");
       requestList.innerHTML = pendingBookings.length ? pendingBookings.map((booking) => `
@@ -1016,8 +1137,8 @@ async function initializeServerSession() {
       currentRole = null;
       configureRoleMenu();
       updateAuthButton();
-      showAuthScreen("register");
       await loadServerFields();
+      renderPublicHome();
       return;
     }
     await applyAuthenticatedUser(result.user);
@@ -1103,7 +1224,14 @@ const roleViews = {
       </section>
       <div class="policy-banner"><span>!</span><div><strong>Bron qoidalari</strong><p>Avans 2 soat ichida tushmasa bron bekor bo‘ladi. 24 soatdan kam qolgan bekor qilishda avans qaytarilmaydi.</p></div></div>
       <section class="role-grid">
-        <article class="panel"><div class="panel-header"><div><h2>Mavjud maydonlar</h2><p>Maydonni tanlab bron so‘rovi yuboring</p></div></div><div class="mini-schedule" id="guestFieldList"></div></article>
+        <article class="panel public-availability-panel">
+          <div class="panel-header public-availability-header">
+            <div><h2>Maydonlar va bo‘sh vaqtlar</h2><p>Jadval avtomatik yangilanadi · bo‘sh vaqtni tanlang</p></div>
+            <label>Sana<input id="availabilityDate" type="date" /></label>
+          </div>
+          <div class="slot-legend"><span><i class="legend-free"></i> Bo‘sh</span><span><i class="legend-pending"></i> So‘rov bor</span><span><i class="legend-booked"></i> Band</span></div>
+          <div class="public-field-grid" id="publicFieldCards"><p class="availability-empty">Jadval yuklanmoqda…</p></div>
+        </article>
         <article class="panel"><div class="panel-header"><div><h2>Mening bronlarim</h2><p>Faqat sizning so‘rovlaringiz</p></div></div><div class="request-list" id="ownBookingList"><p>Bronlar yuklanmoqda…</p></div></article>
       </section>`
   },
@@ -1115,9 +1243,9 @@ const roleViews = {
     html: `
       <section class="page-heading"><div><p class="eyebrow">23 noyabr, dushanba</p><h1>Boshqaruv paneli</h1></div><button class="primary-button" id="roleBooking"><svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5Z"/></svg>Yangi bron</button></section>
       <section class="stats">
-        <article class="stat-card"><div class="stat-icon green"><svg viewBox="0 0 24 24"><path d="M19 4h-1V2h-2v2H8V2H6v2H5a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3Zm1 15H4v-9h16v9Z"/></svg></div><div><p>Kutilayotganlar</p><strong id="pendingCount">5</strong><small class="positive">Yangi so‘rovlar</small></div></article>
-        <article class="stat-card"><div class="stat-icon blue"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 11h5v-2h-5V6h-2v7h-4v2h6v-2Z"/></svg></div><div><p>Bugun</p><strong>24 bron</strong><small>6 tasdiqlangan</small></div></article>
-        <article class="stat-card"><div class="stat-icon orange"><svg viewBox="0 0 24 24"><path d="M21 4H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Zm-18 2h18v3H3V6Zm18 12H3v-7h18v7Z"/></svg></div><div><p>Avanslar</p><strong>3 250 000</strong><small>so‘m</small></div></article>
+        <article class="stat-card"><div class="stat-icon green"><svg viewBox="0 0 24 24"><path d="M19 4h-1V2h-2v2H8V2H6v2H5a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3Zm1 15H4v-9h16v9Z"/></svg></div><div><p>Kutilayotganlar</p><strong id="pendingCount">0</strong><small class="positive">Yangi so‘rovlar</small></div></article>
+        <article class="stat-card"><div class="stat-icon blue"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 11h5v-2h-5V6h-2v7h-4v2h6v-2Z"/></svg></div><div><p>Bugungi bronlar</p><strong id="adminTodayBookings">0</strong><small>so‘rov va tasdiqlar</small></div></article>
+        <article class="stat-card"><div class="stat-icon orange"><svg viewBox="0 0 24 24"><path d="M21 4H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Zm-18 2h18v3H3V6Zm18 12H3v-7h18v7Z"/></svg></div><div><p>Taxminiy tushum</p><strong id="adminTodayRevenue">0</strong><small>so‘m · tasdiqlangan bronlar</small></div></article>
       </section>
       <section class="role-grid">
         <article class="panel"><div class="panel-header"><div><h2>Bron so‘rovlari</h2><p>Tasdiqlash uchun</p></div></div><div class="request-list">
@@ -1125,11 +1253,11 @@ const roleViews = {
           <div class="request-row"><div><strong>Olmos jamoasi</strong><p>Maydon 1 · 20:00–21:00 · Avans: 200 000</p></div><div class="row-actions"><button class="approve-button" data-action="approve">Tasdiqlash</button><button class="cancel-button" data-action="reject">Rad etish</button></div></div>
           <div class="request-row" data-team-misses="2"><div><strong>Vortex team</strong><p>Maydon 3 · 14:00–15:00 · Kelmaganlar: <span class="miss-count">2</span>/3</p></div><div class="row-actions"><button class="approve-button" data-action="approve">Avans qayd</button><button class="cancel-button" data-action="no-show">Kelmadi</button></div></div>
         </div></article>
-        <article class="panel"><div class="panel-header"><div><h2>Bugungi reja</h2><p>Maydonlar holati</p></div></div><div class="request-list">
-          <div class="request-row"><div><strong>Maydon 1</strong><p>09:00 · Akmal Jo‘rayev</p></div><span class="status paid">Tasdiqlandi</span></div>
-          <div class="request-row"><div><strong>Maydon 2</strong><p>10:00 · Azizbek Rahimov</p></div><span class="status advance">Avans</span></div>
-          <div class="request-row"><div><strong>Maydon 3</strong><p>14:00 · Bo‘sh</p></div><span class="status open-status">Bo‘sh</span></div>
-        </div></article>
+        <article class="panel public-availability-panel">
+          <div class="panel-header public-availability-header"><div><h2>Jonli maydon jadvali</h2><p>Bronlar tasdiqlanganda band holatiga o‘tadi</p></div><label>Sana<input id="availabilityDate" type="date" /></label></div>
+          <div class="slot-legend"><span><i class="legend-free"></i> Bo‘sh</span><span><i class="legend-pending"></i> So‘rov bor</span><span><i class="legend-booked"></i> Band</span></div>
+          <div class="public-field-grid" id="publicFieldCards"><p class="availability-empty">Jadval yuklanmoqda…</p></div>
+        </article>
       </section>`
   },
   owner: {
@@ -1190,8 +1318,14 @@ function switchRole(role) {
   roleMenu.classList.remove("open");
   profileButton.setAttribute("aria-expanded", "false");
   bindRoleActions();
-  if (role === "captain") renderOwnBookings();
-  if (role === "admin") renderAdminDashboard();
+  if (role === "captain") {
+    renderPublicAvailability();
+    renderOwnBookings();
+  }
+  if (role === "admin") {
+    renderPublicAvailability();
+    renderAdminDashboard();
+  }
 }
 
 function bindRoleActions() {
@@ -1270,7 +1404,11 @@ setInterval(checkBookingReminders, 60 * 1000);
 
 function openHashPage() {
   if (!isLoggedIn) {
-    window.location.hash = "#dashboard";
+    if (window.location.hash && window.location.hash !== "#dashboard") {
+      window.location.hash = "#dashboard";
+      return;
+    }
+    renderPublicHome();
     return;
   }
   if (currentRole !== "admin" && !["", "#dashboard"].includes(window.location.hash)) {
@@ -1285,7 +1423,7 @@ function openHashPage() {
       },
       label: "#dashboard"
     },
-    "#fields": { render: renderFields, label: "#fields" },
+    "#fields": { render: () => renderFields(), label: "#fields" },
     "#bookings": { render: renderBookings, label: "#bookings" },
     "#customers": { render: renderCustomers, label: "#customers" },
     "#payments": { render: renderPayments, label: "#payments" },
@@ -1297,23 +1435,12 @@ function openHashPage() {
     return;
   }
   route.render();
-  if (window.location.hash === "#dashboard" || !window.location.hash) {
-    const totals = calculatePayments();
-    const todayRevenue = document.getElementById("todayRevenue");
-    if (todayRevenue) todayRevenue.textContent = formatSum(totals.todayRevenue);
-  }
   document.querySelectorAll(".nav-item").forEach((link) =>
     link.classList.toggle("active", link.getAttribute("href") === route.label)
   );
-  if (window.location.hash === "#dashboard") {
-    document.querySelectorAll(".slot.available").forEach((slot) =>
-      slot.addEventListener("click", () => openDrawer(slot.dataset.field, slot.dataset.time))
-    );
-    document.getElementById("openBooking")?.addEventListener("click", () => openDrawer());
-  }
 }
 
 window.addEventListener("hashchange", openHashPage);
 initializeServerSession().then(() => {
-  if (isLoggedIn) openHashPage();
+  openHashPage();
 });

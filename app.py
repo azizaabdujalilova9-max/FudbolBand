@@ -9,6 +9,7 @@ from getpass import getpass
 from pathlib import Path
 
 from flask import Flask, current_app, g, jsonify, request, send_from_directory, session
+import requests
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
@@ -17,6 +18,9 @@ DEFAULT_FIELDS = (
     ("Maydon 1", "Ochiq maydon", 250000, 350000, ["Ichimlik suvi", "Dush", "Kiyinish xonasi"]),
     ("Maydon 2", "Qoplangan maydon", 300000, 400000, ["Ichimlik suvi", "Dush", "Kiyinish xonasi", "Konditsioner"]),
     ("Maydon 3", "Ochiq maydon", 280000, 380000, ["Ichimlik suvi", "Dush", "Kiyinish xonasi"]),
+)
+BOOKING_SLOTS = tuple(
+    f"{hour:02d}:00–{hour + 1:02d}:00" for hour in (*range(8, 15), 20)
 )
 
 
@@ -51,7 +55,9 @@ def init_db():
             day_price INTEGER NOT NULL CHECK (day_price >= 0),
             night_price INTEGER NOT NULL CHECK (night_price >= 0),
             amenities TEXT NOT NULL DEFAULT '[]',
-            active INTEGER NOT NULL DEFAULT 1
+            active INTEGER NOT NULL DEFAULT 1,
+            address TEXT NOT NULL DEFAULT '',
+            image_url TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS customers (
             id INTEGER PRIMARY KEY,
@@ -74,6 +80,7 @@ def init_db():
                 CHECK (status IN ('pending', 'confirmed', 'cancelled')),
             recurring INTEGER NOT NULL DEFAULT 0,
             premium INTEGER NOT NULL DEFAULT 0,
+            amount INTEGER NOT NULL DEFAULT 0 CHECK (amount >= 0),
             created_at TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS payments (
@@ -98,6 +105,27 @@ def init_db():
         );
         CREATE INDEX IF NOT EXISTS idx_bookings_owner ON bookings(user_id, guest_session_id);
         CREATE INDEX IF NOT EXISTS idx_bookings_slot ON bookings(field_id, booking_date, booking_time);
+        """
+    )
+    field_columns = {
+        row["name"] for row in db.execute("PRAGMA table_info(fields)").fetchall()
+    }
+    for column, definition in (
+        ("address", "TEXT NOT NULL DEFAULT ''"),
+        ("image_url", "TEXT NOT NULL DEFAULT ''"),
+    ):
+        if column not in field_columns:
+            db.execute(f"ALTER TABLE fields ADD COLUMN {column} {definition}")
+    booking_columns = {
+        row["name"] for row in db.execute("PRAGMA table_info(bookings)").fetchall()
+    }
+    if "amount" not in booking_columns:
+        db.execute("ALTER TABLE bookings ADD COLUMN amount INTEGER NOT NULL DEFAULT 0")
+    db.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_bookings_unique_active_slot
+        ON bookings(field_id, booking_date, booking_time)
+        WHERE status != 'cancelled'
         """
     )
     db.executemany(
@@ -167,11 +195,37 @@ def _json_rows(rows):
     return [dict(row) for row in rows]
 
 
+def _field_payload(row):
+    import json
+
+    field = dict(row)
+    field["amenities"] = json.loads(field["amenities"])
+    return field
+
+
+def _notify_telegram(message):
+    token = current_app.config.get("TELEGRAM_BOT_TOKEN")
+    chat_id = current_app.config.get("TELEGRAM_CHAT_ID")
+    if not token or not chat_id:
+        return
+    try:
+        response = requests.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json={"chat_id": chat_id, "text": message},
+            timeout=4,
+        )
+        response.raise_for_status()
+    except requests.RequestException:
+        current_app.logger.exception("Telegram booking notification failed")
+
+
 def create_app(test_config=None):
     app = Flask(__name__, static_folder=None)
     app.config.from_mapping(
         SECRET_KEY=os.environ.get("FLASK_SECRET_KEY") or secrets.token_urlsafe(32),
         DATABASE=str(ROOT / "instance" / "maydonband.sqlite3"),
+        TELEGRAM_BOT_TOKEN=os.environ.get("TELEGRAM_BOT_TOKEN", ""),
+        TELEGRAM_CHAT_ID=os.environ.get("TELEGRAM_CHAT_ID", ""),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.environ.get("FLASK_HTTPS") == "1",
@@ -283,16 +337,57 @@ def create_app(test_config=None):
     @app.get("/api/fields")
     def list_public_fields():
         rows = get_db().execute(
-            "SELECT id, name, field_type, day_price, night_price, amenities FROM fields WHERE active = 1 ORDER BY id"
+            """
+            SELECT id, name, field_type, day_price, night_price, amenities,
+                   address, image_url, active
+            FROM fields WHERE active = 1 ORDER BY id
+            """
         ).fetchall()
-        import json
+        return jsonify(fields=[_field_payload(row) for row in rows])
 
-        fields = []
-        for row in rows:
-            item = dict(row)
-            item["amenities"] = json.loads(item["amenities"])
-            fields.append(item)
-        return jsonify(fields=fields)
+    @app.get("/api/availability")
+    def field_availability():
+        requested_date = request.args.get("date", date.today().isoformat())
+        try:
+            selected_date = date.fromisoformat(requested_date)
+        except ValueError:
+            return jsonify(error="Sana formati noto‘g‘ri."), 400
+        db = get_db()
+        fields = db.execute(
+            """
+            SELECT id, name, field_type, day_price, night_price, amenities,
+                   address, image_url, active
+            FROM fields WHERE active = 1 ORDER BY id
+            """
+        ).fetchall()
+        booked = db.execute(
+            """
+            SELECT field_id, booking_time, status
+            FROM bookings
+            WHERE booking_date = ? AND status != 'cancelled'
+            """,
+            (selected_date.isoformat(),),
+        ).fetchall()
+        booking_by_slot = {
+            (row["field_id"], row["booking_time"]): row["status"] for row in booked
+        }
+        return jsonify(
+            date=selected_date.isoformat(),
+            slots=list(BOOKING_SLOTS),
+            fields=[
+                {
+                    **_field_payload(field),
+                    "slots": [
+                        {
+                            "time": slot,
+                            "status": booking_by_slot.get((field["id"], slot), "available"),
+                        }
+                        for slot in BOOKING_SLOTS
+                    ],
+                }
+                for field in fields
+            ],
+        )
 
     @app.post("/api/bookings")
     def create_booking():
@@ -317,62 +412,98 @@ def create_app(test_config=None):
         if selected_date < date.today():
             return jsonify(error="O‘tgan sanaga bron qilib bo‘lmaydi."), 400
         start_time = booking_time.split("–", 1)[0].strip()
-        if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", start_time):
+        if booking_time not in BOOKING_SLOTS or not re.fullmatch(
+            r"(?:[01]\d|2[0-3]):[0-5]\d", start_time
+        ):
             return jsonify(error="Vaqt formati noto‘g‘ri."), 400
 
         db = get_db()
-        field = db.execute(
-            "SELECT id FROM fields WHERE name = ? AND active = 1", (field_name,)
-        ).fetchone()
-        if not field:
-            return jsonify(error="Tanlangan maydon topilmadi."), 404
-        conflict = db.execute(
-            """
-            SELECT 1 FROM bookings
-            WHERE field_id = ? AND booking_date = ? AND booking_time = ?
-              AND status != 'cancelled'
-            """,
-            (field["id"], booking_date, booking_time),
-        ).fetchone()
-        if conflict:
-            return jsonify(error="Bu maydon va vaqt band."), 409
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            field = db.execute(
+                """
+                SELECT id, day_price, night_price FROM fields
+                WHERE name = ? AND active = 1
+                """,
+                (field_name,),
+            ).fetchone()
+            if not field:
+                db.rollback()
+                return jsonify(error="Tanlangan maydon topilmadi yoki vaqtincha yopiq."), 404
+            conflict = db.execute(
+                """
+                SELECT 1 FROM bookings
+                WHERE field_id = ? AND booking_date = ? AND booking_time = ?
+                  AND status != 'cancelled'
+                """,
+                (field["id"], booking_date, booking_time),
+            ).fetchone()
+            if conflict:
+                db.rollback()
+                return jsonify(error="Bu maydon va vaqt band."), 409
 
-        customer = db.execute("SELECT id FROM customers WHERE phone = ?", (phone,)).fetchone()
-        if customer:
-            customer_id = customer["id"]
-            db.execute(
-                "UPDATE customers SET name = ?, team = ?, user_id = COALESCE(?, user_id) WHERE id = ?",
-                (name, team, user["id"] if user else None, customer_id),
-            )
-        else:
+            base_amount = field["night_price"] if int(start_time[:2]) >= 18 else field["day_price"]
+            amount = 550000 if data.get("premium") else base_amount
+            customer = db.execute(
+                "SELECT id FROM customers WHERE phone = ?", (phone,)
+            ).fetchone()
+            if customer:
+                customer_id = customer["id"]
+                db.execute(
+                    "UPDATE customers SET name = ?, team = ?, user_id = COALESCE(?, user_id) WHERE id = ?",
+                    (name, team, user["id"] if user else None, customer_id),
+                )
+            else:
+                cursor = db.execute(
+                    "INSERT INTO customers (user_id, name, phone, team, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (user["id"] if user else None, name, phone, team, _now()),
+                )
+                customer_id = cursor.lastrowid
+            reference = f"MB-{uuid.uuid4().hex[:8].upper()}"
             cursor = db.execute(
-                "INSERT INTO customers (user_id, name, phone, team, created_at) VALUES (?, ?, ?, ?, ?)",
-                (user["id"] if user else None, name, phone, team, _now()),
+                """
+                INSERT INTO bookings (
+                    reference, user_id, guest_session_id, customer_id, field_id,
+                    booking_date, booking_time, recurring, premium, amount, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    reference,
+                    user["id"] if user else None,
+                    guest_session_id,
+                    customer_id,
+                    field["id"],
+                    booking_date,
+                    booking_time,
+                    int(bool(data.get("recurring"))),
+                    int(bool(data.get("premium"))),
+                    amount,
+                    _now(),
+                ),
             )
-            customer_id = cursor.lastrowid
-        reference = f"MB-{uuid.uuid4().hex[:8].upper()}"
-        cursor = db.execute(
-            """
-            INSERT INTO bookings (
-                reference, user_id, guest_session_id, customer_id, field_id,
-                booking_date, booking_time, recurring, premium, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                reference,
-                user["id"] if user else None,
-                guest_session_id,
-                customer_id,
-                field["id"],
-                booking_date,
-                booking_time,
-                int(bool(data.get("recurring"))),
-                int(bool(data.get("premium"))),
-                _now(),
-            ),
+            db.commit()
+        except sqlite3.IntegrityError:
+            db.rollback()
+            return jsonify(error="Bu maydon va vaqt boshqa mijoz tomonidan band qilindi."), 409
+
+        _notify_telegram(
+            f"Yangi bron so‘rovi: {team}, {field_name}, {booking_date}, "
+            f"{booking_time}, tel: +{phone}, summa: {amount:,} so‘m, kod: {reference}"
         )
-        db.commit()
-        return jsonify(booking={"id": cursor.lastrowid, "reference": reference, "status": "pending"}), 201
+        return jsonify(
+            booking={
+                "id": cursor.lastrowid,
+                "reference": reference,
+                "status": "pending",
+                "field": field_name,
+                "date": booking_date,
+                "time": booking_time,
+                "team": team,
+                "customer": name,
+                "phone": f"+{phone}",
+                "amount": amount,
+            }
+        ), 201
 
     @app.get("/api/bookings/mine")
     def list_own_bookings():
@@ -458,12 +589,21 @@ def create_app(test_config=None):
     @_admin_required
     def admin_summary():
         db = get_db()
+        today = date.today().isoformat()
         return jsonify(
             users=db.execute("SELECT COUNT(*) FROM users WHERE role = 'guest'").fetchone()[0],
             bookings=db.execute("SELECT COUNT(*) FROM bookings").fetchone()[0],
             pending=db.execute("SELECT COUNT(*) FROM bookings WHERE status = 'pending'").fetchone()[0],
             fields=db.execute("SELECT COUNT(*) FROM fields WHERE active = 1").fetchone()[0],
             payments=db.execute("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE status = 'paid'").fetchone()[0],
+            today_bookings=db.execute(
+                "SELECT COUNT(*) FROM bookings WHERE booking_date = ? AND status != 'cancelled'",
+                (today,),
+            ).fetchone()[0],
+            today_estimated_revenue=db.execute(
+                "SELECT COALESCE(SUM(amount), 0) FROM bookings WHERE booking_date = ? AND status = 'confirmed'",
+                (today,),
+            ).fetchone()[0],
         )
 
     @app.get("/api/admin/bookings")
@@ -471,7 +611,7 @@ def create_app(test_config=None):
     def admin_bookings():
         rows = get_db().execute(
             """
-            SELECT b.id, b.reference, b.booking_date, b.booking_time, b.status,
+            SELECT b.id, b.reference, b.booking_date, b.booking_time, b.status, b.amount,
                    f.name AS field, c.name AS customer_name, c.phone, c.team
             FROM bookings b
             JOIN fields f ON f.id = b.field_id
@@ -498,7 +638,14 @@ def create_app(test_config=None):
     @app.get("/api/admin/fields")
     @_admin_required
     def admin_fields():
-        return list_public_fields()
+        rows = get_db().execute(
+            """
+            SELECT id, name, field_type, day_price, night_price, amenities,
+                   address, image_url, active
+            FROM fields ORDER BY id
+            """
+        ).fetchall()
+        return jsonify(fields=[_field_payload(row) for row in rows])
 
     @app.post("/api/admin/fields")
     @_admin_required
@@ -508,8 +655,12 @@ def create_app(test_config=None):
         field_type = str(data.get("field_type", "")).strip()
         day_price = data.get("day_price")
         night_price = data.get("night_price")
+        address = str(data.get("address", "")).strip()
+        image_url = str(data.get("image_url", "")).strip()
         if not name or not field_type:
             return jsonify(error="Maydon nomi va turini kiriting."), 400
+        if image_url and not image_url.startswith("https://"):
+            return jsonify(error="Rasm havolasi https:// bilan boshlanishi kerak."), 400
         try:
             day_price = int(day_price)
             night_price = int(night_price)
@@ -520,10 +671,19 @@ def create_app(test_config=None):
         try:
             cursor = get_db().execute(
                 """
-                INSERT INTO fields (name, field_type, day_price, night_price, amenities)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO fields (
+                    name, field_type, day_price, night_price, amenities, address, image_url
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (name, field_type, day_price, night_price, _json(data.get("amenities", []))),
+                (
+                    name,
+                    field_type,
+                    day_price,
+                    night_price,
+                    _json(data.get("amenities", [])),
+                    address,
+                    image_url,
+                ),
             )
             get_db().commit()
         except sqlite3.IntegrityError:
@@ -537,8 +697,12 @@ def create_app(test_config=None):
         data = _request_data()
         name = str(data.get("name", "")).strip()
         field_type = str(data.get("field_type", "")).strip()
+        address = str(data.get("address", "")).strip()
+        image_url = str(data.get("image_url", "")).strip()
         if not name or not field_type:
             return jsonify(error="Maydon nomi va turini kiriting."), 400
+        if image_url and not image_url.startswith("https://"):
+            return jsonify(error="Rasm havolasi https:// bilan boshlanishi kerak."), 400
         try:
             day_price = int(data.get("day_price"))
             night_price = int(data.get("night_price"))
@@ -549,7 +713,9 @@ def create_app(test_config=None):
         try:
             result = get_db().execute(
                 """
-                UPDATE fields SET name = ?, field_type = ?, day_price = ?, night_price = ?, active = ?
+                UPDATE fields
+                SET name = ?, field_type = ?, day_price = ?, night_price = ?,
+                    active = ?, address = ?, image_url = ?
                 WHERE id = ?
                 """,
                 (
@@ -558,6 +724,8 @@ def create_app(test_config=None):
                     day_price,
                     night_price,
                     int(bool(data.get("active", True))),
+                    address,
+                    image_url,
                     field_id,
                 ),
             )
@@ -593,6 +761,65 @@ def create_app(test_config=None):
         ).fetchall()
         return jsonify(customers=_json_rows(rows))
 
+    @app.post("/api/admin/customers")
+    @_admin_required
+    def create_customer():
+        data = _request_data()
+        name = str(data.get("name", "")).strip()
+        phone = _normalise_phone(data.get("phone"))
+        team = str(data.get("team", "")).strip()
+        if not name or not phone:
+            return jsonify(error="Mijoz ismi va to‘g‘ri telefon raqamini kiriting."), 400
+        try:
+            cursor = get_db().execute(
+                """
+                INSERT INTO customers (name, phone, team, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (name, phone, team, _now()),
+            )
+            get_db().commit()
+        except sqlite3.IntegrityError:
+            get_db().rollback()
+            return jsonify(error="Bu telefon raqamli mijoz mavjud."), 409
+        return jsonify(id=cursor.lastrowid), 201
+
+    @app.put("/api/admin/customers/<int:customer_id>")
+    @_admin_required
+    def edit_customer(customer_id):
+        data = _request_data()
+        name = str(data.get("name", "")).strip()
+        phone = _normalise_phone(data.get("phone"))
+        team = str(data.get("team", "")).strip()
+        if not name or not phone:
+            return jsonify(error="Mijoz ismi va to‘g‘ri telefon raqamini kiriting."), 400
+        try:
+            result = get_db().execute(
+                "UPDATE customers SET name = ?, phone = ?, team = ? WHERE id = ?",
+                (name, phone, team, customer_id),
+            )
+            get_db().commit()
+        except sqlite3.IntegrityError:
+            get_db().rollback()
+            return jsonify(error="Bu telefon raqamli mijoz mavjud."), 409
+        if result.rowcount != 1:
+            return jsonify(error="Mijoz topilmadi."), 404
+        return jsonify(updated=True)
+
+    @app.delete("/api/admin/customers/<int:customer_id>")
+    @_admin_required
+    def delete_customer(customer_id):
+        db = get_db()
+        if db.execute(
+            "SELECT 1 FROM bookings WHERE customer_id = ?", (customer_id,)
+        ).fetchone():
+            return jsonify(error="Bronlari mavjud mijozni o‘chirib bo‘lmaydi."), 409
+        result = db.execute("DELETE FROM customers WHERE id = ?", (customer_id,))
+        db.commit()
+        if result.rowcount != 1:
+            return jsonify(error="Mijoz topilmadi."), 404
+        return jsonify(deleted=True)
+
     @app.get("/api/admin/payments")
     @_admin_required
     def admin_payments():
@@ -613,14 +840,28 @@ def create_app(test_config=None):
     def create_payment():
         data = _request_data()
         try:
-            booking_id = int(data.get("booking_id"))
             amount = int(data.get("amount"))
             if amount <= 0:
                 raise ValueError
         except (TypeError, ValueError):
             return jsonify(error="Bron va ijobiy to‘lov summasini tekshiring."), 400
+        booking_id = data.get("booking_id")
+        if booking_id is None:
+            reference = str(data.get("reference", "")).strip().lstrip("#")
+            booking = get_db().execute(
+                "SELECT id FROM bookings WHERE reference = ?", (reference,)
+            ).fetchone()
+            booking_id = booking["id"] if booking else None
+        try:
+            booking_id = int(booking_id)
+        except (TypeError, ValueError):
+            return jsonify(error="Bron raqami noto‘g‘ri."), 400
         if not get_db().execute("SELECT 1 FROM bookings WHERE id = ?", (booking_id,)).fetchone():
             return jsonify(error="Bron topilmadi."), 404
+        payment_type = str(data.get("payment_type", "paid"))
+        method = str(data.get("method", "offline"))
+        if payment_type not in {"paid", "advance"} or method not in {"offline", "online"}:
+            return jsonify(error="To‘lov turi yoki usuli noto‘g‘ri."), 400
         cursor = get_db().execute(
             """
             INSERT INTO payments (booking_id, amount, payment_type, method, created_at)
@@ -629,8 +870,8 @@ def create_app(test_config=None):
             (
                 booking_id,
                 amount,
-                str(data.get("payment_type", "paid")),
-                str(data.get("method", "offline")),
+                payment_type,
+                method,
                 _now(),
             ),
         )

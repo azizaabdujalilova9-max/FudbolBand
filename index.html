@@ -77,7 +77,7 @@
       <form id="genericForm" class="payment-form"></form>
     </aside>
 
-    <section class="auth-screen" id="authScreen" aria-label="Ro‘yxatdan o‘tish va tizimga kirish">
+    <section class="auth-screen" id="authScreen" aria-label="Ro‘yxatdan o‘tish va tizimga kirish" hidden>
       <div class="auth-shell">
         <aside class="auth-intro">
           <a class="brand auth-brand" href="#" aria-label="Maydon band">
@@ -362,6 +362,20 @@
     </aside>
 
     <div class="toast" id="toast"><span>✓</span><p>Bron muvaffaqiyatli yaratildi</p></div>
+    <section class="receipt-modal" id="receiptModal" role="dialog" aria-modal="true" aria-labelledby="receiptTitle" hidden>
+      <article class="booking-receipt" id="bookingReceipt">
+        <button class="receipt-close" id="closeReceipt" type="button" aria-label="Yopish">×</button>
+        <p class="receipt-brand">MAYDONBAND</p>
+        <h2 id="receiptTitle">Bron so‘rovi yuborildi</h2>
+        <p class="receipt-status">Admin tasdig‘ini kutmoqda</p>
+        <div class="receipt-details" id="receiptDetails"></div>
+        <p class="receipt-note">Bu bron so‘rovi cheki. Bron admin tasdiqlagandan keyin yakuniy hisoblanadi.</p>
+        <div class="receipt-actions">
+          <button class="secondary-button" id="closeReceiptAction" type="button">Yopish</button>
+          <button class="primary-button" id="printReceipt" type="button">PDF / Chop etish</button>
+        </div>
+      </article>
+    </section>
     <script src="script.js"></script>
   </body>
 </html>
