@@ -352,6 +352,7 @@ form.addEventListener("submit", async (event) => {
     document.getElementById("bookingDate").value = localDateKey(new Date());
     showBookingReceipt(result.booking);
     await renderOwnBookings();
+    await renderPublicAvailability();
     if (currentRole === "admin") await renderAdminDashboard();
     showToast(`Bron so‘rovi yuborildi · ${result.booking.reference}`);
   } catch (error) {
@@ -1110,6 +1111,7 @@ async function renderOwnBookings() {
           try {
             await apiRequest(`/api/bookings/${button.dataset.cancelBooking}/cancel`, { method: "POST" });
             await renderOwnBookings();
+            await renderPublicAvailability();
             showToast("Bron so‘rovi bekor qilindi");
           } catch (error) {
             showToast(error.message);
@@ -1152,7 +1154,7 @@ async function renderAdminDashboard() {
               method: "PATCH",
               body: JSON.stringify({ status: button.dataset.bookingStatus })
             });
-            await renderAdminDashboard();
+            await Promise.all([renderAdminDashboard(), renderPublicAvailability()]);
             showToast(button.dataset.bookingStatus === "confirmed" ? "Bron tasdiqlandi" : "Bron rad etildi");
           } catch (error) {
             showToast(error.message);

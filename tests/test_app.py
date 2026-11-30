@@ -3,9 +3,11 @@ import tempfile
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from werkzeug.security import generate_password_hash
 
+import app as app_module
 from app import create_app
 
 
@@ -53,7 +55,7 @@ class AppAccessTests(unittest.TestCase):
                 "team": "Test FC",
                 "field": fields[0]["name"],
                 "date": future_date,
-                "time": "15:00–16:00",
+                "time": "14:00–15:00",
             },
         )
         self.assertEqual(response.status_code, 201)
@@ -128,7 +130,7 @@ class AppAccessTests(unittest.TestCase):
                 "team": "Owner FC",
                 "field": field,
                 "date": future_date,
-                "time": "15:00–16:00",
+                "time": "14:00–15:00",
             },
         )
         self.assertEqual(response.status_code, 201)
@@ -179,7 +181,7 @@ class AppAccessTests(unittest.TestCase):
             "team": "Guest FC",
             "field": field,
             "date": future_date,
-            "time": "15:00–16:00",
+            "time": "14:00–15:00",
         }
         self.assertEqual(
             self.client.post("/api/bookings", json={**base, "date": "2020-01-01"}).status_code,
@@ -187,6 +189,81 @@ class AppAccessTests(unittest.TestCase):
         )
         self.assertEqual(self.client.post("/api/bookings", json=base).status_code, 201)
         self.assertEqual(self.client.post("/api/bookings", json=base).status_code, 409)
+
+    def test_public_availability_shows_pending_bookings_and_hides_maintenance_fields(self):
+        guest_client = self.app.test_client()
+        guest_client.post("/api/auth/guest")
+        future_date = (date.today() + timedelta(days=10)).isoformat()
+        field = guest_client.get("/api/fields").get_json()["fields"][0]
+        booking = {
+            "name": "Guest User",
+            "phone": "+998 90 555 11 26",
+            "team": "Guest FC",
+            "field": field["name"],
+            "date": future_date,
+            "time": "14:00–15:00",
+        }
+        created = guest_client.post("/api/bookings", json=booking)
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(created.get_json()["booking"]["amount"], 250000)
+        availability = guest_client.get(f"/api/availability?date={future_date}").get_json()
+        field_slots = next(item for item in availability["fields"] if item["id"] == field["id"])["slots"]
+        self.assertEqual(next(slot for slot in field_slots if slot["time"] == booking["time"])["status"], "pending")
+
+        self.create_admin()
+        self.client.post(
+            "/api/auth/login",
+            json={"login": "owner-login", "password": "owner-secret-pass"},
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/admin/bookings/{created.get_json()['booking']['id']}",
+                json={"status": "confirmed"},
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.put(
+                f"/api/admin/fields/{field['id']}",
+                json={
+                    "name": field["name"],
+                    "field_type": field["field_type"],
+                    "day_price": field["day_price"],
+                    "night_price": field["night_price"],
+                    "address": "Test address",
+                    "active": False,
+                },
+            ).status_code,
+            200,
+        )
+        self.assertNotIn(
+            field["id"],
+            [item["id"] for item in guest_client.get("/api/fields").get_json()["fields"]],
+        )
+
+    def test_booking_sends_telegram_notification_when_configured(self):
+        self.app.config.update(
+            TELEGRAM_BOT_TOKEN="test-token",
+            TELEGRAM_CHAT_ID="test-chat",
+        )
+        self.client.post("/api/auth/guest")
+        future_date = (date.today() + timedelta(days=10)).isoformat()
+        field = self.client.get("/api/fields").get_json()["fields"][0]["name"]
+        with patch.object(app_module.requests, "post") as send:
+            response = self.client.post(
+                "/api/bookings",
+                json={
+                    "name": "Guest User",
+                    "phone": "+998 90 555 11 27",
+                    "team": "Telegram FC",
+                    "field": field,
+                    "date": future_date,
+                    "time": "14:00–15:00",
+                },
+            )
+        self.assertEqual(response.status_code, 201)
+        send.assert_called_once()
+        self.assertIn("Telegram FC", send.call_args.kwargs["json"]["text"])
 
 
 if __name__ == "__main__":
