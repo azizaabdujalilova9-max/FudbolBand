@@ -13,7 +13,6 @@ const SETTINGS_STORAGE_KEY = "maydonband_settings";
 const FIELD_STORAGE_KEY = "maydonband_fields";
 const ACCOUNT_STORAGE_KEY = "maydonband_account";
 const AUTH_SESSION_KEY = "maydonband_auth_session";
-const OTP_STORAGE_KEY = "maydonband_demo_otp";
 const REMINDER_STORAGE_KEY = "maydonband_reminders";
 const FEEDBACK_STORAGE_KEY = "maydonband_feedback";
 const demoPaymentIds = Array.from({ length: 20 }, (_, index) =>
@@ -57,14 +56,9 @@ let bookingRecords = loadJson(BOOKING_STORAGE_KEY);
 let customerRecords = loadJson(CUSTOMER_STORAGE_KEY);
 let reminderRecords = loadJson(REMINDER_STORAGE_KEY);
 let feedbackRecords = loadJson(FEEDBACK_STORAGE_KEY);
-let publicAccount = (() => {
-  try {
-    return JSON.parse(localStorage.getItem(ACCOUNT_STORAGE_KEY)) || null;
-  } catch (_) {
-    return null;
-  }
-})();
-let isLoggedIn = Boolean(publicAccount) && localStorage.getItem(AUTH_SESSION_KEY) === "true";
+let publicAccount = null;
+let isLoggedIn = false;
+let currentRole = null;
 let fieldRecords = loadJson(FIELD_STORAGE_KEY, [
   { name: "Maydon 1", type: "Ochiq maydon", dayPrice: 250000, nightPrice: 350000, amenities: ["Ichimlik suvi", "Dush", "Kiyinish xonasi"] },
   { name: "Maydon 2", type: "Qoplangan maydon", dayPrice: 300000, nightPrice: 400000, amenities: ["Ichimlik suvi", "Dush", "Kiyinish xonasi", "Konditsioner"] },
@@ -86,27 +80,17 @@ function formatSum(amount) {
   return Math.max(0, Number(amount) || 0).toLocaleString("uz-UZ").replace(/\u00a0/g, " ");
 }
 
-async function hashPassword(password, existingSalt) {
-  if (!globalThis.crypto?.subtle) {
-    throw new Error("Parolni xavfsiz xeshlash uchun brauzeringiz Web Crypto API’ni qo‘llashi kerak.");
-  }
-  const salt = existingSalt
-    ? Uint8Array.from(existingSalt.match(/.{2}/g), (byte) => parseInt(byte, 16))
-    : crypto.getRandomValues(new Uint8Array(16));
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(password),
-    "PBKDF2",
-    false,
-    ["deriveBits"]
-  );
-  const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt, iterations: 120000, hash: "SHA-256" },
-    key,
-    256
-  );
-  const hash = Array.from(new Uint8Array(bits), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return { salt: Array.from(salt, (byte) => byte.toString(16).padStart(2, "0")).join(""), hash };
+async function apiRequest(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const response = await fetch(path, {
+    ...options,
+    headers,
+    credentials: "same-origin"
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "Server bilan bog‘lanishda xatolik yuz berdi.");
+  return result;
 }
 
 function nextBookingReference() {
@@ -140,15 +124,15 @@ function openDrawer(field, time) {
   if (!isLoggedIn) {
     pendingBookingField = field || "";
     pendingBookingTime = time || "";
-    showAuthScreen("login");
+    showAuthScreen("register");
     return;
   }
   drawer.classList.add("open");
   overlay.classList.add("show");
   drawer.setAttribute("aria-hidden", "false");
-  document.getElementById("customerName").value = publicAccount.name || "";
-  document.getElementById("phoneNumber").value = publicAccount.phone || "";
-  document.getElementById("teamName").value = publicAccount.team || "";
+  document.getElementById("customerName").value = publicAccount?.name || "";
+  document.getElementById("phoneNumber").value = publicAccount?.phone || "";
+  document.getElementById("teamName").value = publicAccount?.team || "";
   document.getElementById("backupPhoneNumber").value = publicAccount.backupPhone || "";
   if (field) document.getElementById("fieldSelect").value = field;
   if (time) {
@@ -157,7 +141,6 @@ function openDrawer(field, time) {
       if (option.text.startsWith(time)) timeSelect.value = option.value;
     }
   }
-  updateBookingTotal();
   updateBookingAmenities();
 }
 
@@ -220,10 +203,7 @@ function hideAuthScreen() {
   document.body.classList.remove("auth-open");
 }
 
-authScreen.hidden = isLoggedIn;
-document.body.classList.toggle("auth-open", !isLoggedIn);
-showAuthScreen(publicAccount ? "login" : "register");
-if (isLoggedIn) hideAuthScreen();
+showAuthScreen("register");
 
 function openGenericDrawer(type) {
   const genericDrawer = document.getElementById("genericDrawer");
@@ -291,207 +271,76 @@ document.querySelectorAll(".slot.available").forEach((slot) => {
   slot.addEventListener("click", () => openDrawer(slot.dataset.field, slot.dataset.time));
 });
 
-document.querySelectorAll('input[name="paymentMethod"]').forEach((radio) => {
-  radio.addEventListener("change", () => {
-    document.getElementById("onlineCardFields").hidden = radio.value !== "online";
-  });
-});
-
-document.getElementById("cardNumber")?.addEventListener("input", (event) => {
-  event.target.value = event.target.value.replace(/\D/g, "").slice(0, 16).replace(/(.{4})/g, "$1 ").trim();
-});
-document.getElementById("cardExpiry")?.addEventListener("input", (event) => {
-  const digits = event.target.value.replace(/\D/g, "").slice(0, 4);
-  event.target.value = digits.length > 2 ? `${digits.slice(0, 2)}/${digits.slice(2)}` : digits;
-});
-
 function updateBookingAmenities() {
   const fieldName = document.getElementById("fieldSelect")?.value;
   const field = fieldRecords.find((item) => item.name === fieldName);
   const amenities = field?.amenities || ["Ichimlik suvi", "Dush", "Kiyinish xonasi"];
   const list = document.getElementById("bookingAmenities");
-  if (list) list.innerHTML = amenities.map((item) => `<b>${item}</b>`).join("");
+  if (list) {
+    list.replaceChildren(...amenities.map((item) => {
+      const label = document.createElement("b");
+      label.textContent = item;
+      return label;
+    }));
+  }
 }
 
 document.getElementById("fieldSelect")?.addEventListener("change", updateBookingAmenities);
 
-function updateBookingTotal() {
-  const paymentType = document.querySelector('input[name="payment"]:checked')?.value || "full";
-  const baseAmount = paymentType === "advance" ? 175000 : 350000;
-  const premium = document.getElementById("premiumPackage")?.checked;
-  const packageAmount = premium ? 550000 : baseAmount;
-  const hasFirstDiscount = publicAccount && publicAccount.firstBookingUsed !== true;
-  const isRegularCustomer = publicAccount && publicAccount.firstBookingUsed === true;
-  const discountPercent = hasFirstDiscount ? 35 : isRegularCustomer ? 10 : 0;
-  const amount = discountPercent ? Math.round(packageAmount * (100 - discountPercent) / 100) : packageAmount;
-  const total = document.querySelector(".drawer-total strong");
-  if (total) total.textContent = `${formatSum(amount)} so‘m${discountPercent ? ` · ${discountPercent}% chegirma` : ""}`;
-}
 
-document.querySelectorAll('input[name="payment"]').forEach((radio) =>
-  radio.addEventListener("change", updateBookingTotal)
-);
-document.getElementById("premiumPackage")?.addEventListener("change", updateBookingTotal);
-
-
-form.addEventListener("submit", (event) => {
+form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const field = document.getElementById("fieldSelect").value;
-  const time = document.getElementById("timeSelect").value;
   const recurring = document.getElementById("recurringBooking").checked;
-  const paymentMethod = document.querySelector('input[name="paymentMethod"]:checked')?.value || "offline";
-  if (paymentMethod === "online") {
-    const cardNumber = document.getElementById("cardNumber").value.replace(/\s/g, "");
-    const expiry = document.getElementById("cardExpiry").value;
-    const smsCode = document.getElementById("cardSmsCode").value;
-    if (!/^\d{16}$/.test(cardNumber) || !/^\d{2}\/\d{2}$/.test(expiry) || !/^\d{6}$/.test(smsCode)) {
-      showToast("Onlayn karta ma’lumotlarini to‘ldiring");
-      return;
-    }
+  const bookingTime = recurring ? "20:00–21:00" : document.getElementById("timeSelect").value;
+  try {
+    const result = await apiRequest("/api/bookings", {
+      method: "POST",
+      body: JSON.stringify({
+        name: document.getElementById("customerName").value.trim(),
+        phone: document.getElementById("phoneNumber").value.trim(),
+        team: document.getElementById("teamName").value.trim(),
+        field: document.getElementById("fieldSelect").value,
+        time: bookingTime,
+        date: document.getElementById("bookingDate").value,
+        recurring,
+        premium: document.getElementById("premiumPackage").checked
+      })
+    });
+    closeDrawer();
+    form.reset();
+    await renderOwnBookings();
+    showToast(`Bron so‘rovi yuborildi · ${result.booking.reference}`);
+  } catch (error) {
+    showToast(error.message);
   }
-  if (recurring) {
-    document.getElementById("timeSelect").value = "20:00–21:00";
-  }
-  const startTime = (recurring ? "20:00" : time).slice(0, 5);
-  let conflict = false;
-  document.querySelectorAll(".schedule-row").forEach((row) => {
-    if (row.querySelector(".time")?.textContent.trim() === startTime) {
-      const fieldIndex = ["Maydon 1", "Maydon 2", "Maydon 3"].indexOf(field);
-      const slot = row.querySelectorAll(".slot")[fieldIndex];
-      if (slot && !slot.classList.contains("available")) conflict = true;
-    }
-  });
-  if (conflict) {
-    showToast("Bu maydon va soat band");
-    return;
-  }
-  const paymentType = document.querySelector('input[name="payment"]:checked')?.value || "full";
-  const baseAmount = paymentType === "advance" ? 175000 : 350000;
-  const premium = document.getElementById("premiumPackage")?.checked;
-  const packageAmount = premium ? 550000 : baseAmount;
-  const hasFirstBookingDiscount = publicAccount && publicAccount.firstBookingUsed !== true;
-  const isRegularCustomer = publicAccount && publicAccount.firstBookingUsed === true;
-  const discountPercent = hasFirstBookingDiscount ? 35 : isRegularCustomer ? 10 : 0;
-  const paidAmount = discountPercent ? Math.round(packageAmount * (100 - discountPercent) / 100) : packageAmount;
-  const bookingReference = `#MB-${Date.now().toString().slice(-6)}`;
-  const customerName = document.getElementById("customerName").value || "Yangi mijoz";
-  const phoneNumber = document.getElementById("phoneNumber").value;
-  const backupPhone = document.getElementById("backupPhoneNumber").value.trim();
-  if (publicAccount) {
-    publicAccount.backupPhone = backupPhone;
-    publicAccount.firstBookingUsed = true;
-    publicAccount.lastBookingDiscount = discountPercent;
-    localStorage.setItem(ACCOUNT_STORAGE_KEY, JSON.stringify(publicAccount));
-  }
-  paymentRecords.push({
-    id: `MB-${Date.now()}`,
-    customer: customerName,
-    booking: bookingReference,
-    amount: paidAmount,
-    type: paymentType === "advance" ? "advance" : "paid",
-    date: localDateKey(new Date()),
-    method: paymentMethod,
-    package: premium ? "Premyer paket" : "Standart"
-  });
-  bookingRecords.push({
-    id: bookingReference,
-    customer: customerName,
-    phone: phoneNumber,
-    backupPhone,
-    team: document.getElementById("teamName").value,
-    field,
-    time,
-    date: document.getElementById("bookingDate").value,
-    status: paymentType === "advance" ? "advance" : "paid",
-    recurring,
-    premium
-  });
-  const bookingStart = String(time || "20:00–21:00").slice(0, 5);
-  const reminderDate = new Date(`${document.getElementById("bookingDate").value}T${bookingStart}:00`);
-  reminderDate.setHours(reminderDate.getHours() - 2);
-  reminderRecords.push({
-    booking: bookingReference,
-    customer: customerName,
-    phone: phoneNumber,
-    backupPhone,
-    field,
-    time,
-    date: document.getElementById("bookingDate").value,
-    reminderAt: Number.isNaN(reminderDate.getTime()) ? "" : reminderDate.toISOString(),
-    sent: false
-  });
-  const existingCustomer = customerRecords.find((customer) => customer.phone === phoneNumber);
-  if (existingCustomer) {
-    existingCustomer.bookings = (existingCustomer.bookings || 0) + 1;
-    existingCustomer.backupPhone = backupPhone;
-  } else {
-    customerRecords.push({ name: customerName, phone: phoneNumber, backupPhone, bookings: 1, misses: 0, blocked: false });
-  }
-  localStorage.setItem(PAYMENT_STORAGE_KEY, JSON.stringify(paymentRecords));
-  localStorage.setItem(BOOKING_STORAGE_KEY, JSON.stringify(bookingRecords));
-  localStorage.setItem(CUSTOMER_STORAGE_KEY, JSON.stringify(customerRecords));
-  localStorage.setItem(REMINDER_STORAGE_KEY, JSON.stringify(reminderRecords));
-  document.querySelectorAll(".schedule-row").forEach((row) => {
-    if (row.querySelector(".time")?.textContent.trim() === startTime) {
-      const fieldIndex = ["Maydon 1", "Maydon 2", "Maydon 3"].indexOf(field);
-      const slot = row.querySelectorAll(".slot")[fieldIndex];
-      if (slot) {
-        slot.className = "slot booked";
-        slot.innerHTML = `${customerName}<small>${paymentType === "advance" ? "Avans to‘langan" : "To‘liq to‘langan"}</small>`;
-      }
-    }
-  });
-  closeDrawer();
-  const notificationText = appSettings.telegram
-    ? "Telegramga bron cheki yuborildi"
-    : appSettings.sms
-      ? "SMS orqali bron tasdiqlovchisi yuborildi"
-      : "Bron muvaffaqiyatli yaratildi";
-  showToast(notificationText);
-  const todayCount = document.getElementById("todayCount");
-  if (todayCount) todayCount.textContent =
-    String(Number(todayCount.textContent) + 1);
-  form.reset();
-  setTimeout(() => toast.classList.remove("show"), 3000);
 });
 
-document.getElementById("feedbackForm").addEventListener("submit", (event) => {
+document.getElementById("feedbackForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   const type = document.getElementById("feedbackType").value;
   const name = document.getElementById("feedbackName").value.trim();
   const phone = document.getElementById("feedbackPhone").value.trim();
   const message = document.getElementById("feedbackMessage").value.trim();
+  if (!isLoggedIn) {
+    showToast("Xabar yuborish uchun avval mehmon sifatida kiring");
+    showAuthScreen("register");
+    return;
+  }
   if (!type || !message) {
     showToast("Shikoyat yoki taklif turini va matnini kiriting");
     return;
   }
-  feedbackRecords.push({
-    id: `FB-${Date.now()}`,
-    type,
-    name,
-    phone,
-    message,
-    date: localDateKey(new Date()),
-    status: "Kutilmoqda"
-  });
-  localStorage.setItem(FEEDBACK_STORAGE_KEY, JSON.stringify(feedbackRecords));
-  event.currentTarget.reset();
-  closeDrawer();
-  if (document.querySelector(".feedback-list")) renderFeedbacks();
-  showToast("Xabaringiz operatorga yuborildi");
-});
-
-document.getElementById("sendRegisterOtp").addEventListener("click", () => {
-  const phone = document.getElementById("registerPhone").value.trim();
-  if (!/^\+?\d[\d\s()-]{7,}$/.test(phone)) {
-    document.getElementById("otpMessage").textContent = "Avval to‘liq telefon raqamni kiriting.";
-    showToast("Telefon raqam noto‘g‘ri");
-    return;
+  try {
+    await apiRequest("/api/feedback", {
+      method: "POST",
+      body: JSON.stringify({ category: type, name, phone, message })
+    });
+    event.currentTarget.reset();
+    closeDrawer();
+    showToast("Xabaringiz operatorga yuborildi");
+  } catch (error) {
+    showToast(error.message);
   }
-  const code = String(Math.floor(100000 + Math.random() * 900000));
-  sessionStorage.setItem(OTP_STORAGE_KEY, JSON.stringify({ phone, code, expiresAt: Date.now() + 10 * 60 * 1000 }));
-  document.getElementById("otpMessage").textContent = `Demo kod: ${code} (haqiqiy SMSga almashtirish kerak)`;
-  showToast(`SMS kodi yuborildi: ${code}`);
 });
 
 document.getElementById("showLogin").addEventListener("click", () => openLoginDrawer());
@@ -502,7 +351,7 @@ document.getElementById("showRegister").addEventListener("click", () => {
 document.querySelectorAll("[data-auth-shortcut]").forEach((button) => {
   button.addEventListener("click", () => {
     const shortcut = button.dataset.authShortcut;
-    const mode = shortcut === "booking-control" || publicAccount ? "login" : "register";
+    const mode = shortcut === "booking-control" ? "login" : "register";
     showAuthScreen(mode);
     const focusTarget = mode === "login"
       ? document.getElementById("loginPhone")
@@ -515,41 +364,22 @@ document.querySelectorAll("[data-auth-shortcut]").forEach((button) => {
 document.getElementById("loginForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   const submittedForm = event.currentTarget;
-  const phone = document.getElementById("loginPhone").value.trim();
+  const login = document.getElementById("loginPhone").value.trim();
   const password = document.getElementById("loginPassword").value;
-  if (!/^\+?\d[\d\s()-]{7,}$/.test(phone) || !password) {
-    showToast("Telefon raqam yoki parolni to‘g‘ri kiriting");
-    return;
-  }
-  if (!publicAccount || publicAccount.phone !== phone) {
-    showToast("Bu raqam uchun hisob topilmadi. Avval ro‘yxatdan o‘ting.");
-    return;
-  }
-  if (!publicAccount.passwordHash || !/^[a-f\d]{32}$/i.test(publicAccount.passwordSalt || "")) {
-    showToast("Hisobda parol sozlanmagan. Qayta ro‘yxatdan o‘ting.");
+  if (!login || !password) {
+    showToast("Login va parolni kiriting");
     return;
   }
   try {
-    const { hash } = await hashPassword(password, publicAccount.passwordSalt);
-    if (hash !== publicAccount.passwordHash) {
-      showToast("Telefon raqam yoki parol noto‘g‘ri");
-      return;
-    }
-    isLoggedIn = true;
-    localStorage.setItem(AUTH_SESSION_KEY, "true");
-    updateAuthButton();
-    profileName.textContent = publicAccount.name;
-    profileRole.textContent = "Jamoa sardori";
-    profileAvatar.textContent = publicAccount.name.split(/\s+/).map((word) => word[0]).join("").slice(0, 2).toUpperCase();
+    const result = await apiRequest("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ login, password })
+    });
     submittedForm.reset();
-    hideAuthScreen();
-    closeDrawer();
-    switchRole("captain");
-    if (pendingBookingField || pendingBookingTime) openDrawer(pendingBookingField, pendingBookingTime);
+    await applyAuthenticatedUser(result.user);
     showToast("Tizimga muvaffaqiyatli kirdingiz");
   } catch (error) {
-    console.error("Kirishda parolni tekshirish amalga oshmadi:", error);
-    showToast(error.message || "Kirishda xatolik yuz berdi");
+    showToast(error.message);
   }
 });
 
@@ -560,61 +390,30 @@ document.getElementById("registerForm").addEventListener("submit", async (event)
   const phone = document.getElementById("registerPhone").value.trim();
   const team = document.getElementById("registerTeam").value.trim();
   const password = document.getElementById("registerPassword").value;
-  const enteredOtp = document.getElementById("registerOtp").value.trim();
-  let otp = null;
-  try {
-    otp = JSON.parse(sessionStorage.getItem(OTP_STORAGE_KEY));
-  } catch (_) {}
-  if (!otp || otp.phone !== phone || otp.expiresAt < Date.now() || otp.code !== enteredOtp) {
-    showToast("Telefon tasdiqlash kodi noto‘g‘ri yoki eskirgan");
-    document.getElementById("otpMessage").textContent = "Kodni tekshiring yoki yangisini so‘rang.";
-    return;
-  }
   if (!name || !phone || !team || password.length < 6) {
     showToast("Ro‘yxatdan o‘tish ma’lumotlarini to‘ldiring");
     return;
   }
-  if (publicAccount?.phone === phone && publicAccount.passwordHash) {
-    showToast("Bu raqam bilan hisob mavjud. Kirish bo‘limidan foydalaning.");
-    return;
-  }
-  let credentials;
   try {
-    credentials = await hashPassword(password);
+    const result = await apiRequest("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ name, phone, team, password })
+    });
+    submittedForm.reset();
+    await applyAuthenticatedUser(result.user);
+    showToast("Ro‘yxatdan o‘tish yakunlandi");
   } catch (error) {
-    console.error("Ro‘yxatdan o‘tishda parolni xeshlash amalga oshmadi:", error);
-    showToast(error.message || "Parolni saqlashda xatolik yuz berdi");
-    return;
+    showToast(error.message);
   }
-  publicAccount = {
-    name,
-    phone,
-    team,
-    phoneVerified: true,
-    firstBookingUsed: false,
-    passwordSalt: credentials.salt,
-    passwordHash: credentials.hash,
-    passwordAlgorithm: "PBKDF2-SHA-256"
-  };
-  isLoggedIn = true;
-  localStorage.setItem(ACCOUNT_STORAGE_KEY, JSON.stringify(publicAccount));
-  localStorage.setItem(AUTH_SESSION_KEY, "true");
-  configureRoleMenu();
-  const existingCustomer = customerRecords.find((customer) => customer.phone === phone);
-  if (!existingCustomer) {
-    customerRecords.push({ name, phone, team, bookings: 0, misses: 0, blocked: false });
-    localStorage.setItem(CUSTOMER_STORAGE_KEY, JSON.stringify(customerRecords));
+});
+
+document.getElementById("guestEntry").addEventListener("click", async () => {
+  try {
+    const result = await apiRequest("/api/auth/guest", { method: "POST" });
+    await applyAuthenticatedUser(result.user);
+  } catch (error) {
+    showToast(error.message);
   }
-  profileName.textContent = name;
-  profileRole.textContent = "Jamoa sardori";
-  profileAvatar.textContent = name.split(/\s+/).map((word) => word[0]).join("").slice(0, 2).toUpperCase();
-  updateAuthButton();
-  submittedForm.reset();
-  hideAuthScreen();
-  closeDrawer();
-  switchRole("captain");
-  if (pendingBookingField || pendingBookingTime) openDrawer(pendingBookingField, pendingBookingTime);
-  showToast("Ro‘yxatdan o‘tish yakunlandi");
 });
 
 document.getElementById("genericForm").addEventListener("submit", (event) => {
@@ -1000,11 +799,11 @@ const profileAvatar = document.querySelector(".avatar");
 const authButton = document.getElementById("authButton");
 
 function configureRoleMenu() {
-  roleMenu.querySelectorAll("[data-role]").forEach((button) => {
-    button.hidden = Boolean(publicAccount) && button.dataset.role !== "captain";
-  });
+  roleMenu.hidden = true;
+  roleMenu.querySelectorAll("[data-role]").forEach((button) => { button.hidden = true; });
   document.querySelectorAll(".nav-item").forEach((link) => {
-    link.hidden = Boolean(publicAccount) && link.getAttribute("href") !== "#dashboard";
+    const route = link.getAttribute("href");
+    link.hidden = currentRole !== "admin" && route !== "#dashboard";
   });
 }
 
@@ -1013,17 +812,162 @@ function updateAuthButton() {
   authButton.setAttribute("aria-label", isLoggedIn ? "Tizimdan chiqish" : "Tizimga kirish");
 }
 
-configureRoleMenu();
-if (publicAccount && isLoggedIn) {
-  profileName.textContent = publicAccount.name;
-  profileRole.textContent = "Jamoa sardori";
-  profileAvatar.textContent = publicAccount.name
-    .split(/\s+/)
-    .map((word) => word[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[character]);
 }
+
+async function loadServerFields() {
+  const result = await apiRequest("/api/fields");
+  fieldRecords = result.fields.map((field) => ({
+    id: field.id,
+    name: field.name,
+    type: field.field_type,
+    dayPrice: field.day_price,
+    nightPrice: field.night_price,
+    amenities: field.amenities
+  }));
+  const fieldSelect = document.getElementById("fieldSelect");
+  if (fieldSelect) {
+    const selected = fieldSelect.value;
+    fieldSelect.innerHTML = '<option value="">Maydonni tanlang</option>' +
+      fieldRecords.map((field) => `<option value="${escapeHtml(field.name)}">${escapeHtml(field.name)}</option>`).join("");
+    if (fieldRecords.some((field) => field.name === selected)) fieldSelect.value = selected;
+    updateBookingAmenities();
+  }
+}
+
+async function renderOwnBookings() {
+  if (currentRole !== "guest" || !isLoggedIn) return;
+  const list = document.getElementById("ownBookingList");
+  const fieldsList = document.getElementById("guestFieldList");
+  if (!list && !fieldsList) return;
+  try {
+    const result = await apiRequest("/api/bookings/mine");
+    if (fieldsList) {
+      fieldsList.innerHTML = fieldRecords.map((field) => `
+        <div><span>${escapeHtml(field.name)}</span><button data-field="${escapeHtml(field.name)}">Bron qilish</button></div>
+      `).join("") || "<p>Hozircha faol maydon yo‘q.</p>";
+      fieldsList.querySelectorAll("[data-field]").forEach((button) =>
+        button.addEventListener("click", () => openDrawer(button.dataset.field))
+      );
+    }
+    if (list) {
+      const bookings = result.bookings;
+      list.innerHTML = bookings.length ? bookings.map((booking) => `
+        <div class="request-row">
+          <div><strong>${escapeHtml(booking.field)}</strong><p>${escapeHtml(booking.booking_date)} · ${escapeHtml(booking.booking_time)} · ${escapeHtml(booking.reference)}</p></div>
+          ${booking.status === "pending"
+            ? `<button class="cancel-button" data-cancel-booking="${booking.id}">Bekor qilish</button>`
+            : `<span class="status ${booking.status === "confirmed" ? "paid" : "advance"}">${booking.status === "confirmed" ? "Tasdiqlandi" : "Bekor qilindi"}</span>`}
+        </div>
+      `).join("") : "<p>Hozircha bron so‘rovingiz yo‘q.</p>";
+      list.querySelectorAll("[data-cancel-booking]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          try {
+            await apiRequest(`/api/bookings/${button.dataset.cancelBooking}/cancel`, { method: "POST" });
+            await renderOwnBookings();
+            showToast("Bron so‘rovi bekor qilindi");
+          } catch (error) {
+            showToast(error.message);
+          }
+        });
+      });
+    }
+  } catch (error) {
+    if (list) list.textContent = error.message;
+    showToast(error.message);
+  }
+}
+
+async function renderAdminDashboard() {
+  if (currentRole !== "admin" || !isLoggedIn) return;
+  const requestList = document.querySelector(".role-grid .request-list");
+  try {
+    const [summary, bookingResult] = await Promise.all([
+      apiRequest("/api/admin/summary"),
+      apiRequest("/api/admin/bookings")
+    ]);
+    const pendingCount = document.getElementById("pendingCount");
+    if (pendingCount) pendingCount.textContent = String(summary.pending);
+    if (requestList) {
+      const pendingBookings = bookingResult.bookings.filter((booking) => booking.status === "pending");
+      requestList.innerHTML = pendingBookings.length ? pendingBookings.map((booking) => `
+        <div class="request-row">
+          <div><strong>${escapeHtml(booking.team || booking.customer_name)}</strong><p>${escapeHtml(booking.field)} · ${escapeHtml(booking.booking_date)} · ${escapeHtml(booking.booking_time)} · ${escapeHtml(booking.phone)}</p></div>
+          <div class="row-actions"><button class="approve-button" data-booking-status="confirmed" data-booking-id="${booking.id}">Tasdiqlash</button><button class="cancel-button" data-booking-status="cancelled" data-booking-id="${booking.id}">Rad etish</button></div>
+        </div>
+      `).join("") : "<p>Kutilayotgan bron so‘rovlari yo‘q.</p>";
+      requestList.querySelectorAll("[data-booking-status]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          try {
+            await apiRequest(`/api/admin/bookings/${button.dataset.bookingId}`, {
+              method: "PATCH",
+              body: JSON.stringify({ status: button.dataset.bookingStatus })
+            });
+            await renderAdminDashboard();
+            showToast(button.dataset.bookingStatus === "confirmed" ? "Bron tasdiqlandi" : "Bron rad etildi");
+          } catch (error) {
+            showToast(error.message);
+          }
+        });
+      });
+    }
+  } catch (error) {
+    if (requestList) requestList.textContent = error.message;
+    showToast(error.message);
+  }
+}
+
+async function applyAuthenticatedUser(user) {
+  publicAccount = user;
+  currentRole = user.role === "admin" ? "admin" : "guest";
+  isLoggedIn = true;
+  configureRoleMenu();
+  updateAuthButton();
+  profileName.textContent = user.name || "Mehmon";
+  profileRole.textContent = currentRole === "admin" ? "Administrator" : "Mehmon";
+  profileAvatar.textContent = (user.name || "M").split(/\s+/).map((word) => word[0]).join("").slice(0, 2).toUpperCase();
+  hideAuthScreen();
+  closeDrawer();
+  await loadServerFields();
+  switchRole(currentRole === "admin" ? "admin" : "captain");
+  if (pendingBookingField || pendingBookingTime) {
+    openDrawer(pendingBookingField, pendingBookingTime);
+    pendingBookingField = "";
+    pendingBookingTime = "";
+  }
+}
+
+async function initializeServerSession() {
+  try {
+    const result = await apiRequest("/api/auth/session");
+    if (!result.authenticated || !result.user) {
+      isLoggedIn = false;
+      publicAccount = null;
+      currentRole = null;
+      configureRoleMenu();
+      updateAuthButton();
+      showAuthScreen("register");
+      await loadServerFields();
+      return;
+    }
+    await applyAuthenticatedUser(result.user);
+    if (currentRole === "guest") await renderOwnBookings();
+  } catch (error) {
+    isLoggedIn = false;
+    currentRole = null;
+    configureRoleMenu();
+    showToast(`Serverga ulanib bo‘lmadi: ${error.message}`);
+  }
+}
+
+configureRoleMenu();
 updateAuthButton();
 
 authButton.addEventListener("click", () => {
@@ -1031,14 +975,20 @@ authButton.addEventListener("click", () => {
     openLoginDrawer();
     return;
   }
-  isLoggedIn = false;
-  localStorage.removeItem(AUTH_SESSION_KEY);
-  profileName.textContent = "Mehmon";
-  profileRole.textContent = "Kirish talab qilinadi";
-  profileAvatar.textContent = "M";
-  updateAuthButton();
-  showAuthScreen("login");
-  showToast("Tizimdan chiqdingiz");
+  apiRequest("/api/auth/logout", { method: "POST" })
+    .then(() => {
+      isLoggedIn = false;
+      publicAccount = null;
+      currentRole = null;
+      configureRoleMenu();
+      updateAuthButton();
+      profileName.textContent = "Mehmon";
+      profileRole.textContent = "Mehmon sifatida davom eting";
+      profileAvatar.textContent = "M";
+      showAuthScreen("register");
+      showToast("Tizimdan chiqdingiz");
+    })
+    .catch((error) => showToast(error.message));
 });
 
 const today = new Date();
@@ -1090,18 +1040,8 @@ const roleViews = {
       </section>
       <div class="policy-banner"><span>!</span><div><strong>Bron qoidalari</strong><p>Avans 2 soat ichida tushmasa bron bekor bo‘ladi. 24 soatdan kam qolgan bekor qilishda avans qaytarilmaydi.</p></div></div>
       <section class="role-grid">
-        <article class="panel"><div class="panel-header"><div><h2>Bo‘sh vaqtlar</h2><p>23 noyabr uchun maydon jadvali</p></div></div><div class="mini-schedule">
-          <div><span>08:00</span><button data-field="Maydon 1" data-time="08:00">Maydon 1 · Bron</button></div>
-          <div><span>09:00</span><button class="busy" disabled>Maydon 1 · Band</button></div>
-          <div><span>10:00</span><button data-field="Maydon 2" data-time="10:00">Maydon 2 · Bron</button></div>
-          <div><span>11:00</span><button data-field="Maydon 3" data-time="11:00">Maydon 3 · Bron</button></div>
-        </div></article>
-        <article class="panel"><div class="panel-header"><div><h2>Mening bronlarim</h2><p>So‘nggi 3 ta</p></div></div><div class="request-list">
-          <div class="request-row"><div><strong>Maydon 3</strong><p>23 noyabr · 08:00–09:00</p></div><button class="cancel-button" data-cancel data-hours="13">Bekor qilish</button></div>
-          <div class="request-row"><div><strong>Doimiy bron</strong><p>Har seshanba · 20:00–21:00 · Maydon 2</p></div><span class="status paid">Faol</span></div>
-          <div class="request-row"><div><strong>Maydon 1</strong><p>25 noyabr · 18:00–19:00</p></div><span class="status advance">Kutilmoqda</span></div>
-          <div class="request-row"><div><strong>Maydon 2</strong><p>20 noyabr · 10:00–11:00</p></div><span class="status paid">Yakunlangan</span></div>
-        </div></article>
+        <article class="panel"><div class="panel-header"><div><h2>Mavjud maydonlar</h2><p>Maydonni tanlab bron so‘rovi yuboring</p></div></div><div class="mini-schedule" id="guestFieldList"></div></article>
+        <article class="panel"><div class="panel-header"><div><h2>Mening bronlarim</h2><p>Faqat sizning so‘rovlaringiz</p></div></div><div class="request-list" id="ownBookingList"><p>Bronlar yuklanmoqda…</p></div></article>
       </section>`
   },
   admin: {
@@ -1165,12 +1105,14 @@ const roleViews = {
 };
 
 function switchRole(role) {
-  if (publicAccount && (!isLoggedIn || role !== "captain")) return;
+  if (!isLoggedIn) return;
+  if (currentRole === "admin" && role !== "admin") return;
+  if (currentRole !== "admin" && role !== "captain") return;
   const view = roleViews[role];
   content.innerHTML = view.html;
   const isPersonalCaptain = role === "captain" && publicAccount;
-  profileName.textContent = isPersonalCaptain ? publicAccount.name : view.name;
-  profileRole.textContent = view.role;
+  profileName.textContent = publicAccount?.name || view.name;
+  profileRole.textContent = currentRole === "admin" ? "Administrator" : view.role;
   profileAvatar.textContent = isPersonalCaptain
     ? publicAccount.name.split(/\s+/).map((word) => word[0]).join("").slice(0, 2).toUpperCase()
     : view.avatar;
@@ -1180,12 +1122,11 @@ function switchRole(role) {
     if (welcome) welcome.textContent = `Xush kelibsiz, ${publicAccount.name}!`;
     if (teamName) teamName.textContent = publicAccount.team || "Jamoangiz";
   }
-  roleMenu.querySelectorAll("button").forEach((button) =>
-    button.classList.toggle("selected", button.dataset.role === role)
-  );
   roleMenu.classList.remove("open");
   profileButton.setAttribute("aria-expanded", "false");
   bindRoleActions();
+  if (role === "captain") renderOwnBookings();
+  if (role === "admin") renderAdminDashboard();
 }
 
 function bindRoleActions() {
@@ -1262,20 +1203,20 @@ function checkBookingReminders() {
 checkBookingReminders();
 setInterval(checkBookingReminders, 60 * 1000);
 
-roleMenu.querySelectorAll("[data-role]").forEach((button) => {
-  button.addEventListener("click", () => switchRole(button.dataset.role));
-});
-
 function openHashPage() {
-  if (isLoggedIn && publicAccount && window.location.hash && window.location.hash !== "#dashboard") {
+  if (!isLoggedIn) {
+    window.location.hash = "#dashboard";
+    return;
+  }
+  if (currentRole !== "admin" && !["", "#dashboard"].includes(window.location.hash)) {
     window.location.hash = "#dashboard";
     return;
   }
   const routes = {
     "#dashboard": {
       render: () => {
-        if (isLoggedIn && publicAccount) switchRole("captain");
-        else content.innerHTML = dashboardTemplate;
+        if (currentRole === "admin") switchRole("admin");
+        else switchRole("captain");
       },
       label: "#dashboard"
     },
@@ -1286,6 +1227,10 @@ function openHashPage() {
     "#feedbacks": { render: renderFeedbacks, label: "#feedbacks" }
   };
   const route = routes[window.location.hash] || routes["#dashboard"];
+  if (currentRole !== "admin" && window.location.hash !== "#dashboard") {
+    window.location.hash = "#dashboard";
+    return;
+  }
   route.render();
   if (window.location.hash === "#dashboard" || !window.location.hash) {
     const totals = calculatePayments();
@@ -1304,4 +1249,6 @@ function openHashPage() {
 }
 
 window.addEventListener("hashchange", openHashPage);
-openHashPage();
+initializeServerSession().then(() => {
+  if (isLoggedIn) openHashPage();
+});

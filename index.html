@@ -117,11 +117,6 @@
           <form id="registerForm" class="payment-form auth-form">
             <label>Ism va familiya<input id="registerName" type="text" placeholder="Masalan: Sardor Bozorov" autocomplete="name" required /></label>
             <label>Telefon raqam<input id="registerPhone" type="tel" placeholder="+998 90 000 00 00" autocomplete="tel" required /></label>
-            <div class="otp-row">
-              <label>SMS tasdiqlash kodi<input id="registerOtp" type="text" inputmode="numeric" maxlength="6" placeholder="6 raqam" required /></label>
-              <button class="secondary-button" id="sendRegisterOtp" type="button">Kod olish</button>
-            </div>
-            <small class="otp-message" id="otpMessage">O‘quv demo rejimida tasdiqlash kodi shu yerda chiqadi.</small>
             <label>Jamoa nomi<input id="registerTeam" type="text" placeholder="Masalan: Yulduzlar FC" required /></label>
             <label>Parol<input id="registerPassword" type="password" minlength="6" placeholder="Kamida 6 ta belgi" autocomplete="new-password" required /></label>
             <label class="auth-agreement"><input id="registerAgreement" type="checkbox" required /><span>Bron qoidalari va maxfiylik shartlariga roziman</span></label>
@@ -129,12 +124,12 @@
           </form>
 
           <form id="loginForm" class="payment-form auth-form" hidden>
-            <label>Telefon raqam<input id="loginPhone" type="tel" placeholder="+998 90 000 00 00" autocomplete="username" required /></label>
+            <label>Login yoki telefon raqam<input id="loginPhone" type="text" placeholder="Admin logini yoki telefon raqam" autocomplete="username" required /></label>
             <label>Parol<input id="loginPassword" type="password" placeholder="Parolingizni kiriting" autocomplete="current-password" required /></label>
-            <small class="auth-demo-note">O‘quv demo: hisob ushbu brauzerda saqlanadi. Haqiqiy tizim uchun server kerak.</small>
             <button class="primary-button wide auth-submit" type="submit">Hisobga kirish <span aria-hidden="true">→</span></button>
           </form>
-          <div class="auth-card-footer"><span class="auth-lock">●</span> Parol ochiq matnda saqlanmaydi · O‘quv demo</div>
+          <button class="secondary-button wide" id="guestEntry" type="button">Mehmon sifatida davom etish</button>
+          <div class="auth-card-footer"><span class="auth-lock">●</span> Hisoblar serverda saqlanadi · Parollar xeshlangan</div>
         </section>
       </div>
     </section>
@@ -337,23 +332,8 @@
           </span>
         </label>
         <label class="recurring-option"><input id="recurringBooking" type="checkbox" /> <span><strong>Har seshanba takrorlash</strong><small>20:00–21:00 doimiy bron</small></span></label>
-        <div class="payment-options">
-          <span>To‘lov turi</span>
-          <label><input type="radio" name="payment" value="full" checked /> <span>To‘liq</span></label>
-          <label><input type="radio" name="payment" value="advance" /> <span>Avans</span></label>
-        </div>
-        <div class="payment-options payment-method-options">
-          <span>To‘lov usuli</span>
-          <label><input type="radio" name="paymentMethod" value="offline" checked /> <span>Kassa/naqd</span></label>
-          <label><input type="radio" name="paymentMethod" value="online" /> <span>Onlayn karta</span></label>
-        </div>
-        <div class="online-card-fields" id="onlineCardFields" hidden>
-          <label>Karta raqami<input id="cardNumber" type="text" inputmode="numeric" maxlength="19" placeholder="8600 0000 0000 0000" /></label>
-          <div class="card-row"><label>Amal qilish<input id="cardExpiry" type="text" maxlength="5" placeholder="MM/YY" /></label><label>SMS kod<input id="cardSmsCode" type="text" inputmode="numeric" maxlength="6" placeholder="000000" /></label></div>
-          <small>Demo to‘lov: karta ma’lumotlari saqlanmaydi va haqiqiy pul olinmaydi.</small>
-        </div>
-        <div class="drawer-total"><span>Umumiy summa</span><strong>350 000 so‘m</strong></div>
-        <button class="primary-button wide" type="submit">Bronni tasdiqlash</button>
+        <div class="drawer-total"><span>Keyingi qadam</span><strong>So‘rov admin tasdig‘iga yuboriladi</strong></div>
+        <button class="primary-button wide" type="submit">Bron so‘rovini yuborish</button>
       </form>
     </aside>
 
