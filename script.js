@@ -605,7 +605,7 @@ async function renderFields() {
     <section class="module-grid field-grid">
       ${fieldRecords.map((field, i) => `
         <article class="panel field-card" data-search-row data-field-id="${field.id}">
-          <div class="field-preview" ${field.image_url ? `style="background-image:url('${escapeHtml(field.image_url)}')"` : ""}><span>${i + 1}</span><small>${escapeHtml(field.type)}</small></div>
+          <div class="field-preview">${field.image_url ? `<img src="${escapeHtml(field.image_url)}" alt="${escapeHtml(field.name)} rasmi" />` : ""}<span>${i + 1}</span><small>${escapeHtml(field.type)}</small></div>
           <div class="field-card-body"><div><h2>${escapeHtml(field.name)}</h2><p>${field.active ? `Kunduz: ${formatSum(field.dayPrice)} · Kecha: ${formatSum(field.nightPrice)} so‘m/soat` : "Ta’mirda · bron uchun yopiq"}</p><small>${escapeHtml(field.address || "Manzil kiritilmagan")}</small></div><span class="status ${field.active ? "paid" : "absent-status"}">${field.active ? "Faol" : "Ta’mirda"}</span></div>
           <div class="field-amenities">${(field.amenities || []).map((item) => `<span>${escapeHtml(item)}</span>`).join("")}</div>
           <div class="field-actions"><button class="secondary-button" data-edit-field>Sozlash</button><button class="text-button" data-delete-field>O‘chirish</button></div>
@@ -735,18 +735,21 @@ function printReceipt(payment) {
     showToast("Brauzer yangi oynani blokladi");
     return;
   }
+  const booking = escapeHtml(payment.booking);
+  const customer = escapeHtml(payment.customer);
+  const date = escapeHtml(payment.date);
   receiptWindow.document.write(`
-    <!doctype html><html><head><title>${payment.booking} cheki</title><style>
+    <!doctype html><html><head><title>${booking} cheki</title><style>
       body{font-family:Arial,sans-serif;color:#182231;padding:32px}.receipt{max-width:420px;margin:auto;border:1px solid #ddd;border-radius:12px;padding:24px}
       h1{color:#11833b;font-size:22px}.row{display:flex;justify-content:space-between;border-bottom:1px dashed #ddd;padding:10px 0}
       .total{font-size:20px;font-weight:800}.footer{text-align:center;color:#777;font-size:11px;margin-top:24px}
     </style></head><body><div class="receipt"><h1>Maydonband</h1><p>To‘lov cheki</p>
-    <div class="row"><span>Bron raqami</span><strong>${payment.booking}</strong></div>
-    <div class="row"><span>Mijoz</span><strong>${payment.customer}</strong></div>
+    <div class="row"><span>Bron raqami</span><strong>${booking}</strong></div>
+    <div class="row"><span>Mijoz</span><strong>${customer}</strong></div>
     <div class="row"><span>Summa</span><strong class="total">${formatSum(payment.amount)} so‘m</strong></div>
     <div class="row"><span>To‘lov turi</span><strong>${payment.type === "paid" ? "To‘liq" : "Avans"}</strong></div>
     <div class="row"><span>Usul</span><strong>${payment.method === "online" ? "Onlayn karta" : "Naqd/kassa"}</strong></div>
-    <div class="row"><span>Sana</span><strong>${payment.date}</strong></div>
+    <div class="row"><span>Sana</span><strong>${date}</strong></div>
     <div class="footer">Maydonband · Tasdiqlangan chek<br>PDF sifatida saqlash uchun brauzer chop etish oynasidan “Save as PDF” tanlang.</div></div>
     <script>window.onload=()=>window.print()<\/script></body></html>`);
   receiptWindow.document.close();
@@ -1046,7 +1049,8 @@ async function renderPublicAvailability() {
     }
     grid.innerHTML = allFields.map((field) => `
       <article class="public-field-card">
-        <div class="public-field-image" ${field.image_url ? `style="background-image:url('${escapeHtml(field.image_url)}')"` : ""}>
+        <div class="public-field-image">
+          ${field.image_url ? `<img src="${escapeHtml(field.image_url)}" alt="${escapeHtml(field.name)} rasmi" />` : ""}
           <span>${escapeHtml(field.type)}</span>
         </div>
         <div class="public-field-copy">

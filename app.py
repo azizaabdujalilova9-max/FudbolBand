@@ -7,6 +7,7 @@ from datetime import date, datetime
 from functools import wraps
 from getpass import getpass
 from pathlib import Path
+from urllib.parse import urlparse
 
 from flask import Flask, current_app, g, jsonify, request, send_from_directory, session
 import requests
@@ -167,6 +168,13 @@ def _normalise_phone(value):
     if len(digits) == 12 and digits.startswith("998"):
         return digits
     return digits if len(digits) == 9 else ""
+
+
+def _valid_image_url(value):
+    if not value:
+        return True
+    parsed = urlparse(value)
+    return parsed.scheme == "https" and bool(parsed.hostname) and not parsed.username
 
 
 def _request_data():
@@ -669,7 +677,7 @@ def create_app(test_config=None):
             return jsonify(error="Maydon nomi va turini kiriting."), 400
         if not isinstance(active, bool):
             return jsonify(error="Maydon holati noto‘g‘ri."), 400
-        if image_url and not image_url.startswith("https://"):
+        if not _valid_image_url(image_url):
             return jsonify(error="Rasm havolasi https:// bilan boshlanishi kerak."), 400
         try:
             day_price = int(day_price)
@@ -712,7 +720,7 @@ def create_app(test_config=None):
         image_url = str(data.get("image_url", "")).strip()
         if not name or not field_type:
             return jsonify(error="Maydon nomi va turini kiriting."), 400
-        if image_url and not image_url.startswith("https://"):
+        if not _valid_image_url(image_url):
             return jsonify(error="Rasm havolasi https:// bilan boshlanishi kerak."), 400
         try:
             day_price = int(data.get("day_price"))
