@@ -1198,13 +1198,13 @@ async function initializeServerSession() {
       configureRoleMenu();
       updateAuthButton();
       await loadServerFields();
-      renderPublicHome();
       return;
     }
     await applyAuthenticatedUser(result.user);
     if (currentRole === "guest") await renderOwnBookings();
   } catch (error) {
     isLoggedIn = false;
+    publicAccount = null;
     currentRole = null;
     configureRoleMenu();
     showToast(`Serverga ulanib bo‘lmadi: ${error.message}`);
@@ -1504,3 +1504,6 @@ window.addEventListener("hashchange", openHashPage);
 initializeServerSession().then(() => {
   openHashPage();
 });
+setInterval(() => {
+  if (!document.hidden) renderPublicAvailability();
+}, 15000);
