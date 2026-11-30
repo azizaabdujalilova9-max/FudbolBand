@@ -77,26 +77,67 @@
       <form id="genericForm" class="payment-form"></form>
     </aside>
 
-    <aside class="payment-drawer" id="registerDrawer" aria-hidden="true">
-      <div class="drawer-header">
-        <div><p class="eyebrow">Bron uchun</p><h2>Ro‘yxatdan o‘tish</h2></div>
-        <button class="close-button" id="closeRegisterDrawer" aria-label="Yopish">×</button>
+    <section class="auth-screen" id="authScreen" aria-label="Ro‘yxatdan o‘tish va tizimga kirish">
+      <div class="auth-shell">
+        <aside class="auth-intro">
+          <a class="brand auth-brand" href="#" aria-label="Maydon band">
+            <span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 7.2v9.6L12 21l7.5-4.2V7.2L12 3Zm0 2.1 5.2 2.9-5.2 3-5.2-3L12 5.1ZM6.5 9l4.5 2.6v6.5l-4.5-2.5V9Zm11 6.6-4.5 2.5v-6.5L17.5 9v6.6Z"/></svg></span>
+            <span>Maydon<span>band</span></span>
+          </a>
+          <div class="auth-intro-copy">
+            <p class="auth-kicker"><span></span> FUTBOL MAYDONLARINI BAND QILISH</p>
+            <h1>O‘yin vaqti.<br /><span>Maydon tayyor.</span></h1>
+            <p class="auth-intro-text">Jamoangizga qulay vaqtni tanlang, bronni bir necha daqiqada rasmiylashtiring va rejalaringizni bir joyda boshqaring.</p>
+          </div>
+          <div class="auth-benefits">
+            <button class="auth-benefit-link" type="button" data-auth-shortcut="quick-booking" aria-label="Tez bron qilish uchun ro‘yxatdan o‘tish">
+              <span class="auth-benefit-icon">01</span><span class="auth-benefit-copy"><strong>Tez bron</strong><small>Bo‘sh maydon va vaqtni osongina tanlang</small></span><span class="auth-benefit-arrow" aria-hidden="true">→</span>
+            </button>
+            <button class="auth-benefit-link" type="button" data-auth-shortcut="booking-control" aria-label="Bronlaringizni ko‘rish uchun tizimga kirish">
+              <span class="auth-benefit-icon">02</span><span class="auth-benefit-copy"><strong>Bronlar nazorati</strong><small>Buyurtma va to‘lov holatini kuzatib boring</small></span><span class="auth-benefit-arrow" aria-hidden="true">→</span>
+            </button>
+            <button class="auth-benefit-link" type="button" data-auth-shortcut="team-account" aria-label="Jamoa hisobini yaratish">
+              <span class="auth-benefit-icon">03</span><span class="auth-benefit-copy"><strong>Jamoa uchun qulay</strong><small>Ma’lumotlaringiz hisobingizda saqlanadi</small></span><span class="auth-benefit-arrow" aria-hidden="true">→</span>
+            </button>
+          </div>
+          <p class="auth-intro-footer">Maydon band — futbolingizga vaqt ajrating.</p>
+        </aside>
+
+        <section class="auth-card">
+          <div class="auth-card-heading">
+            <p class="auth-card-kicker">MAYDON BAND HISOBI</p>
+            <h2 id="authTitle">Hisob yarating</h2>
+            <p id="authDescription">Ro‘yxatdan o‘ting va maydoningizni bron qilishni boshlang.</p>
+          </div>
+          <div class="auth-tabs" role="tablist" aria-label="Hisob amallari">
+            <button class="auth-tab active" id="showRegister" type="button" role="tab" aria-selected="true">Ro‘yxatdan o‘tish</button>
+            <button class="auth-tab" id="showLogin" type="button" role="tab" aria-selected="false">Kirish</button>
+          </div>
+
+          <form id="registerForm" class="payment-form auth-form">
+            <label>Ism va familiya<input id="registerName" type="text" placeholder="Masalan: Sardor Bozorov" autocomplete="name" required /></label>
+            <label>Telefon raqam<input id="registerPhone" type="tel" placeholder="+998 90 000 00 00" autocomplete="tel" required /></label>
+            <div class="otp-row">
+              <label>SMS tasdiqlash kodi<input id="registerOtp" type="text" inputmode="numeric" maxlength="6" placeholder="6 raqam" required /></label>
+              <button class="secondary-button" id="sendRegisterOtp" type="button">Kod olish</button>
+            </div>
+            <small class="otp-message" id="otpMessage">O‘quv demo rejimida tasdiqlash kodi shu yerda chiqadi.</small>
+            <label>Jamoa nomi<input id="registerTeam" type="text" placeholder="Masalan: Yulduzlar FC" required /></label>
+            <label>Parol<input id="registerPassword" type="password" minlength="6" placeholder="Kamida 6 ta belgi" autocomplete="new-password" required /></label>
+            <label class="auth-agreement"><input id="registerAgreement" type="checkbox" required /><span>Bron qoidalari va maxfiylik shartlariga roziman</span></label>
+            <button class="primary-button wide auth-submit" type="submit">Hisob yaratish <span aria-hidden="true">→</span></button>
+          </form>
+
+          <form id="loginForm" class="payment-form auth-form" hidden>
+            <label>Telefon raqam<input id="loginPhone" type="tel" placeholder="+998 90 000 00 00" autocomplete="username" required /></label>
+            <label>Parol<input id="loginPassword" type="password" placeholder="Parolingizni kiriting" autocomplete="current-password" required /></label>
+            <small class="auth-demo-note">O‘quv demo: hisob ushbu brauzerda saqlanadi. Haqiqiy tizim uchun server kerak.</small>
+            <button class="primary-button wide auth-submit" type="submit">Hisobga kirish <span aria-hidden="true">→</span></button>
+          </form>
+          <div class="auth-card-footer"><span class="auth-lock">●</span> Parol ochiq matnda saqlanmaydi · O‘quv demo</div>
+        </section>
       </div>
-      <form id="registerForm" class="payment-form">
-        <div class="auth-benefit"><strong>Maydonni bron qiling</strong><p>Ma’lumotlaringiz saqlanadi va broningizni keyin qayta ko‘rishingiz mumkin.</p></div>
-        <label>Ism va familiya<input id="registerName" type="text" placeholder="Masalan: Sardor Bozorov" autocomplete="name" required /></label>
-        <label>Telefon raqam<input id="registerPhone" type="tel" placeholder="+998 90 000 00 00" autocomplete="tel" required /></label>
-        <div class="otp-row">
-          <label>SMS kodi<input id="registerOtp" type="text" inputmode="numeric" maxlength="6" placeholder="6 raqam" /></label>
-          <button class="secondary-button" id="sendRegisterOtp" type="button">Kod yuborish</button>
-        </div>
-        <small class="otp-message" id="otpMessage">Demo rejim: kod ekranda ko‘rinadi.</small>
-        <label>Jamoa nomi<input id="registerTeam" type="text" placeholder="Masalan: Yulduzlar FC" required /></label>
-        <label>Parol<input id="registerPassword" type="password" minlength="6" placeholder="Kamida 6 ta belgi" autocomplete="new-password" required /></label>
-        <label class="auth-agreement"><input id="registerAgreement" type="checkbox" required /><span>Bron qoidalari va qaytarish shartlari bilan roziman</span></label>
-        <button class="primary-button wide" type="submit">Ro‘yxatdan o‘tish va bronlash</button>
-      </form>
-    </aside>
+    </section>
 
     <aside class="payment-drawer" id="feedbackDrawer" aria-hidden="true">
       <div class="drawer-header">
@@ -147,6 +188,7 @@
             <span class="profile-copy"><strong>Aziza A.</strong><small>Administrator</small></span>
             <svg viewBox="0 0 24 24"><path d="m7 9 5 5 5-5H7Z"/></svg>
           </button>
+          <button class="secondary-button auth-trigger" id="authButton" type="button">Kirish</button>
           <div class="role-menu" id="roleMenu">
             <button data-role="captain"><span class="role-dot green-dot"></span><span><strong>Jamoa sardori</strong><small>Bron yaratish va boshqarish</small></span></button>
             <button data-role="admin" class="selected"><span class="role-dot blue-dot"></span><span><strong>Maydon administratori</strong><small>So‘rovlar va to‘lovlar</small></span></button>
