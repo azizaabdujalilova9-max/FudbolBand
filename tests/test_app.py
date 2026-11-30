@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
+from datetime import date, timedelta
 from pathlib import Path
 
 from werkzeug.security import generate_password_hash
@@ -40,6 +41,7 @@ class AppAccessTests(unittest.TestCase):
     def test_guest_can_enter_and_only_see_own_bookings(self):
         first_client = self.app.test_client()
         second_client = self.app.test_client()
+        future_date = (date.today() + timedelta(days=10)).isoformat()
         self.assertEqual(first_client.post("/api/auth/guest").status_code, 200)
 
         fields = first_client.get("/api/fields").get_json()["fields"]
@@ -50,15 +52,20 @@ class AppAccessTests(unittest.TestCase):
                 "phone": "+998 90 555 11 22",
                 "team": "Test FC",
                 "field": fields[0]["name"],
-                "date": "2027-01-15",
+                "date": future_date,
                 "time": "15:00–16:00",
             },
         )
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(len(first_client.get("/api/bookings/mine").get_json()["bookings"]), 1)
+        first_booking = first_client.get("/api/bookings/mine").get_json()["bookings"][0]
 
         second_client.post("/api/auth/guest")
         self.assertEqual(second_client.get("/api/bookings/mine").get_json()["bookings"], [])
+        self.assertEqual(
+            second_client.post(f"/api/bookings/{first_booking['id']}/cancel").status_code,
+            404,
+        )
+        self.assertEqual(len(first_client.get("/api/bookings/mine").get_json()["bookings"]), 1)
         self.assertEqual(second_client.get("/api/admin/summary").status_code, 403)
 
     def test_registered_accounts_are_guests_and_cannot_access_admin_api(self):
@@ -106,6 +113,7 @@ class AppAccessTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/admin/summary").status_code, 200)
 
     def test_admin_can_create_bookings_and_cannot_use_guest_booking_list(self):
+        future_date = (date.today() + timedelta(days=10)).isoformat()
         self.create_admin()
         self.client.post(
             "/api/auth/login",
@@ -119,14 +127,50 @@ class AppAccessTests(unittest.TestCase):
                 "phone": "+998 90 555 11 25",
                 "team": "Owner FC",
                 "field": field,
-                "date": "2027-01-15",
+                "date": future_date,
                 "time": "15:00–16:00",
             },
         )
         self.assertEqual(response.status_code, 201)
         self.assertEqual(self.client.get("/api/bookings/mine").status_code, 403)
 
+    def test_admin_can_manage_fields_while_guests_cannot(self):
+        guest_client = self.app.test_client()
+        guest_client.post("/api/auth/guest")
+        self.assertEqual(guest_client.post("/api/admin/fields", json={}).status_code, 403)
+
+        self.create_admin()
+        self.client.post(
+            "/api/auth/login",
+            json={"login": "owner-login", "password": "owner-secret-pass"},
+        )
+        response = self.client.post(
+            "/api/admin/fields",
+            json={
+                "name": "Maydon test",
+                "field_type": "Ochiq maydon",
+                "day_price": 200000,
+                "night_price": 300000,
+            },
+        )
+        self.assertEqual(response.status_code, 201)
+        field_id = response.get_json()["id"]
+        self.assertEqual(
+            self.client.put(
+                f"/api/admin/fields/{field_id}",
+                json={
+                    "name": "Maydon yangilangan",
+                    "field_type": "Qoplangan maydon",
+                    "day_price": 210000,
+                    "night_price": 310000,
+                },
+            ).status_code,
+            200,
+        )
+        self.assertEqual(self.client.delete(f"/api/admin/fields/{field_id}").status_code, 200)
+
     def test_booking_rejects_past_dates_and_duplicate_slots(self):
+        future_date = (date.today() + timedelta(days=10)).isoformat()
         self.client.post("/api/auth/guest")
         field = self.client.get("/api/fields").get_json()["fields"][0]["name"]
         base = {
@@ -134,7 +178,7 @@ class AppAccessTests(unittest.TestCase):
             "phone": "+998 90 555 11 24",
             "team": "Guest FC",
             "field": field,
-            "date": "2027-01-15",
+            "date": future_date,
             "time": "15:00–16:00",
         }
         self.assertEqual(

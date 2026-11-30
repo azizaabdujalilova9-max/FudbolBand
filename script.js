@@ -26,6 +26,13 @@ function localDateKey(date) {
   return `${year}-${month}-${day}`;
 }
 
+function formatUzCalendarDate(date, includeWeekday = false) {
+  const months = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"];
+  const weekdays = ["yakshanba", "dushanba", "seshanba", "chorshanba", "payshanba", "juma", "shanba"];
+  const formatted = `${date.getDate()} ${months[date.getMonth()]}`;
+  return includeWeekday ? `${formatted}, ${weekdays[date.getDay()]}` : formatted;
+}
+
 function loadPayments() {
   try {
     const saved = JSON.parse(localStorage.getItem(PAYMENT_STORAGE_KEY));
@@ -77,7 +84,7 @@ let appSettings = (() => {
 })();
 
 function formatSum(amount) {
-  return Math.max(0, Number(amount) || 0).toLocaleString("uz-UZ").replace(/\u00a0/g, " ");
+  return String(Math.round(Math.max(0, Number(amount) || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
 }
 
 async function apiRequest(path, options = {}) {
@@ -185,6 +192,8 @@ function openLoginDrawer() {
 function showAuthScreen(mode) {
   authScreen.hidden = false;
   document.body.classList.add("auth-open");
+  sidebar.inert = true;
+  document.getElementById("dashboard").inert = true;
   const isRegister = mode === "register";
   document.getElementById("registerForm").hidden = !isRegister;
   document.getElementById("loginForm").hidden = isRegister;
@@ -201,11 +210,13 @@ function showAuthScreen(mode) {
 function hideAuthScreen() {
   authScreen.hidden = true;
   document.body.classList.remove("auth-open");
+  sidebar.inert = false;
+  document.getElementById("dashboard").inert = false;
 }
 
 showAuthScreen("register");
 
-function openGenericDrawer(type) {
+function openGenericDrawer(type, existingField = null) {
   const genericDrawer = document.getElementById("genericDrawer");
   const form = document.getElementById("genericForm");
   const title = document.getElementById("genericTitle");
@@ -213,14 +224,15 @@ function openGenericDrawer(type) {
   form.dataset.type = type;
 
   if (type === "field") {
-    eyebrow.textContent = "Yangi maydon";
-    title.textContent = "Maydon qo‘shish";
+    eyebrow.textContent = existingField ? "Maydon sozlamalari" : "Yangi maydon";
+    title.textContent = existingField ? "Maydonni tahrirlash" : "Maydon qo‘shish";
+    form.dataset.fieldId = existingField?.id || "";
     form.innerHTML = `
-      <label>Maydon nomi<input name="name" type="text" placeholder="Masalan: Maydon 4" required /></label>
-      <label>Turi<select name="fieldType" required><option>Ochiq maydon</option><option>Qoplangan maydon</option></select></label>
-      <label>Kunduzi narxi (so‘m)<input name="dayPrice" type="number" min="1000" step="1000" value="250000" required /></label>
-      <label>Kecha narxi (so‘m)<input name="nightPrice" type="number" min="1000" step="1000" value="350000" required /></label>
-      <button class="primary-button wide" type="submit">Maydonni qo‘shish</button>`;
+      <label>Maydon nomi<input name="name" type="text" value="${escapeHtml(existingField?.name || "")}" placeholder="Masalan: Maydon 4" required /></label>
+      <label>Turi<select name="fieldType" required><option ${existingField?.type === "Ochiq maydon" ? "selected" : ""}>Ochiq maydon</option><option ${existingField?.type === "Qoplangan maydon" ? "selected" : ""}>Qoplangan maydon</option></select></label>
+      <label>Kunduzi narxi (so‘m)<input name="dayPrice" type="number" min="1000" step="1000" value="${existingField?.dayPrice ?? 250000}" required /></label>
+      <label>Kecha narxi (so‘m)<input name="nightPrice" type="number" min="1000" step="1000" value="${existingField?.nightPrice ?? 350000}" required /></label>
+      <button class="primary-button wide" type="submit">${existingField ? "O‘zgarishlarni saqlash" : "Maydonni qo‘shish"}</button>`;
   } else {
     eyebrow.textContent = "Yangi mijoz";
     title.textContent = "Mijoz qo‘shish";
@@ -308,6 +320,7 @@ form.addEventListener("submit", async (event) => {
     });
     closeDrawer();
     form.reset();
+    document.getElementById("bookingDate").value = localDateKey(new Date());
     await renderOwnBookings();
     showToast(`Bron so‘rovi yuborildi · ${result.booking.reference}`);
   } catch (error) {
@@ -416,23 +429,29 @@ document.getElementById("guestEntry").addEventListener("click", async () => {
   }
 });
 
-document.getElementById("genericForm").addEventListener("submit", (event) => {
+document.getElementById("genericForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   const formData = new FormData(event.currentTarget);
   if (event.currentTarget.dataset.type === "field") {
     const name = String(formData.get("name") || "").trim();
-    if (!name) return;
-    fieldRecords.push({
-      name,
-      type: String(formData.get("fieldType")),
-      dayPrice: Number(formData.get("dayPrice")),
-      nightPrice: Number(formData.get("nightPrice")),
-      amenities: ["Ichimlik suvi", "Dush", "Kiyinish xonasi"]
-    });
-    localStorage.setItem(FIELD_STORAGE_KEY, JSON.stringify(fieldRecords));
-    closeDrawer();
-    renderFields();
-    showToast("Yangi maydon qo‘shildi");
+    const fieldId = event.currentTarget.dataset.fieldId;
+    try {
+      await apiRequest(fieldId ? `/api/admin/fields/${fieldId}` : "/api/admin/fields", {
+        method: fieldId ? "PUT" : "POST",
+        body: JSON.stringify({
+          name,
+          field_type: String(formData.get("fieldType") || ""),
+          day_price: Number(formData.get("dayPrice")),
+          night_price: Number(formData.get("nightPrice"))
+        })
+      });
+      await loadServerFields();
+      closeDrawer();
+      renderFields();
+      showToast(fieldId ? "Maydon ma’lumotlari yangilandi" : "Yangi maydon qo‘shildi");
+    } catch (error) {
+      showToast(error.message);
+    }
   } else {
     const name = String(formData.get("name") || "").trim();
     const phone = String(formData.get("phone") || "").trim();
@@ -520,32 +539,54 @@ function renderFields() {
     </section>
     <section class="module-grid field-grid">
       ${fieldRecords.map((field, i) => `
-        <article class="panel field-card" data-search-row>
-          <div class="field-preview"><span>${i + 1}</span><small>${field.type}</small></div>
-          <div class="field-card-body"><div><h2>${field.name}</h2><p>08:00–23:00 · ${formatSum(field.nightPrice)} so‘m/kecha</p></div><span class="status paid">Faol</span></div>
-          <div class="field-amenities">${(field.amenities || ["Ichimlik suvi", "Dush", "Kiyinish xonasi"]).map((item) => `<span>${item}</span>`).join("")}</div>
-          <div class="field-actions"><button class="secondary-button" data-edit-field>Sozlash</button><button class="text-button" data-open-field>Bandlik</button></div>
+        <article class="panel field-card" data-search-row data-field-id="${field.id}">
+          <div class="field-preview"><span>${i + 1}</span><small>${escapeHtml(field.type)}</small></div>
+          <div class="field-card-body"><div><h2>${escapeHtml(field.name)}</h2><p>Kunduz: ${formatSum(field.dayPrice)} · Kecha: ${formatSum(field.nightPrice)} so‘m/soat</p></div><span class="status paid">Faol</span></div>
+          <div class="field-amenities">${(field.amenities || []).map((item) => `<span>${escapeHtml(item)}</span>`).join("")}</div>
+          <div class="field-actions"><button class="secondary-button" data-edit-field>Sozlash</button><button class="text-button" data-delete-field>O‘chirish</button></div>
         </article>`).join("")}
     </section>`;
   bindModuleActions();
 }
 
-function renderBookings() {
-  content.innerHTML = `
-    <section class="page-heading"><div><p class="eyebrow">Bron boshqaruvi</p><h1>Bronlar</h1></div><button class="primary-button" id="moduleBooking">Yangi bron</button></section>
-    <section class="panel module-panel">
-      <div class="module-toolbar"><div class="module-tabs"><button class="active" data-filter="all">Barchasi</button><button data-filter="advance">Kutilmoqda</button><button data-filter="paid">Tasdiqlangan</button></div><select id="bookingStatusFilter"><option value="all">Barcha holatlar</option><option value="advance">Avans</option><option value="paid">To‘liq to‘langan</option></select></div>
-      <div class="data-table">
-        <div class="table-head"><span>Jamoa</span><span>Maydon</span><span>Sana va vaqt</span><span>To‘lov</span><span>Holat</span><span></span></div>
-        ${[
-          ["Yulduzlar FC", "Maydon 3", "23 noyabr · 08:00", "350 000", "paid", "Tasdiqlangan"],
-          ["Akmal Jo‘rayev", "Maydon 1", "23 noyabr · 09:00", "250 000", "paid", "Tasdiqlangan"],
-          ["Azizbek Rahimov", "Maydon 2", "23 noyabr · 10:00", "175 000", "advance", "Kutilmoqda"],
-          ["Vortex team", "Maydon 3", "23 noyabr · 14:00", "—", "advance", "Avans kutilmoqda"]
-        ].map(row => `<div class="table-row" data-status="${row[4]}" data-search-row><strong>${row[0]}</strong><span>${row[1]}</span><span>${row[2]}</span><span>${row[3]} so‘m</span><span class="status ${row[4]}">${row[5]}</span><button class="text-button" data-view-booking>Ochish</button></div>`).join("")}
-      </div>
-    </section>`;
-  bindModuleActions();
+async function renderBookings() {
+  content.innerHTML = '<section class="page-heading"><div><p class="eyebrow">Bron boshqaruvi</p><h1>Bronlar</h1></div><button class="primary-button" id="moduleBooking">Yangi bron</button></section><section class="panel module-panel"><p>Bronlar yuklanmoqda…</p></section>';
+  try {
+    const result = await apiRequest("/api/admin/bookings");
+    const statusLabels = { pending: "Kutilmoqda", confirmed: "Tasdiqlandi", cancelled: "Bekor qilindi" };
+    content.innerHTML = `
+      <section class="page-heading"><div><p class="eyebrow">Bron boshqaruvi</p><h1>Bronlar</h1></div><button class="primary-button" id="moduleBooking">Yangi bron</button></section>
+      <section class="panel module-panel">
+        <div class="module-toolbar"><div class="module-tabs"><button class="active" data-filter="all">Barchasi</button><button data-filter="pending">Kutilmoqda</button><button data-filter="confirmed">Tasdiqlangan</button></div><select id="bookingStatusFilter"><option value="all">Barcha holatlar</option><option value="pending">Kutilmoqda</option><option value="confirmed">Tasdiqlangan</option><option value="cancelled">Bekor qilingan</option></select></div>
+        <div class="data-table">
+          <div class="table-head"><span>Mijoz / jamoa</span><span>Maydon</span><span>Sana va vaqt</span><span>Telefon</span><span>Holat</span><span>Amal</span></div>
+          ${result.bookings.map((booking) => `
+            <div class="table-row" data-status="${booking.status}" data-search-row>
+              <strong>${escapeHtml(booking.team || booking.customer_name)}</strong><span>${escapeHtml(booking.field)}</span>
+              <span>${escapeHtml(booking.booking_date)} · ${escapeHtml(booking.booking_time)}</span><span>${escapeHtml(booking.phone)}</span>
+              <span class="status ${booking.status === "confirmed" ? "paid" : booking.status === "cancelled" ? "absent-status" : "advance"}">${statusLabels[booking.status]}</span>
+              <span>${booking.status === "pending" ? `<button class="text-button" data-booking-status="confirmed" data-booking-id="${booking.id}">Tasdiqlash</button><button class="text-button danger-text" data-booking-status="cancelled" data-booking-id="${booking.id}">Rad etish</button>` : "—"}</span>
+            </div>`).join("") || "<p>Hozircha bron yo‘q.</p>"}
+        </div>
+      </section>`;
+    bindModuleActions();
+    content.querySelectorAll("[data-booking-status]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        try {
+          await apiRequest(`/api/admin/bookings/${button.dataset.bookingId}`, {
+            method: "PATCH",
+            body: JSON.stringify({ status: button.dataset.bookingStatus })
+          });
+          await renderBookings();
+          showToast(button.dataset.bookingStatus === "confirmed" ? "Bron tasdiqlandi" : "Bron rad etildi");
+        } catch (error) {
+          showToast(error.message);
+        }
+      });
+    });
+  } catch (error) {
+    content.innerHTML = `<section class="page-heading"><div><h1>Bronlar</h1></div></section><section class="panel module-panel">${escapeHtml(error.message)}</section>`;
+  }
 }
 
 function renderCustomers() {
@@ -721,9 +762,22 @@ function bindModuleActions() {
     paymentDrawer.setAttribute("aria-hidden", "false");
     overlay.classList.add("show");
   });
-  document.querySelectorAll("[data-edit-field]").forEach(button => button.addEventListener("click", () => showToast("Maydon sozlamalari ochildi")));
-  document.querySelectorAll("[data-open-field]").forEach(button => button.addEventListener("click", () => {
-    document.querySelector('.nav-item[href="#fields"]').click();
+  document.querySelectorAll("[data-edit-field]").forEach((button) => button.addEventListener("click", () => {
+    const fieldId = Number(button.closest("[data-field-id]")?.dataset.fieldId);
+    const field = fieldRecords.find((item) => item.id === fieldId);
+    if (field) openGenericDrawer("field", field);
+  }));
+  document.querySelectorAll("[data-delete-field]").forEach((button) => button.addEventListener("click", async () => {
+    const fieldId = Number(button.closest("[data-field-id]")?.dataset.fieldId);
+    if (!fieldId || !window.confirm("Maydonni o‘chirishni tasdiqlaysizmi?")) return;
+    try {
+      await apiRequest(`/api/admin/fields/${fieldId}`, { method: "DELETE" });
+      await loadServerFields();
+      renderFields();
+      showToast("Maydon o‘chirildi");
+    } catch (error) {
+      showToast(error.message);
+    }
   }));
   document.querySelectorAll("[data-view-booking]").forEach(button => button.addEventListener("click", () => showToast("Bron tafsiloti ochildi")));
   document.querySelectorAll("[data-view-customer]").forEach(button => button.addEventListener("click", () => showToast("Mijoz profili ochildi")));
@@ -851,7 +905,7 @@ async function renderOwnBookings() {
     const result = await apiRequest("/api/bookings/mine");
     if (fieldsList) {
       fieldsList.innerHTML = fieldRecords.map((field) => `
-        <div><span>${escapeHtml(field.name)}</span><button data-field="${escapeHtml(field.name)}">Bron qilish</button></div>
+        <div><span>${escapeHtml(field.name)}<small>Kunduz: ${formatSum(field.dayPrice)} · Kecha: ${formatSum(field.nightPrice)} so‘m/soat</small></span><button data-field="${escapeHtml(field.name)}">Bron qilish</button></div>
       `).join("") || "<p>Hozircha faol maydon yo‘q.</p>";
       fieldsList.querySelectorAll("[data-field]").forEach((button) =>
         button.addEventListener("click", () => openDrawer(button.dataset.field))
@@ -859,6 +913,15 @@ async function renderOwnBookings() {
     }
     if (list) {
       const bookings = result.bookings;
+      const bookingCount = document.getElementById("guestBookingCount");
+      if (bookingCount) bookingCount.textContent = String(bookings.length);
+      const nextBooking = bookings
+        .filter((booking) => booking.status !== "cancelled" && booking.booking_date >= localDateKey(new Date()))
+        .sort((left, right) => left.booking_date.localeCompare(right.booking_date))[0];
+      const nextBookingLabel = document.getElementById("guestNextBooking");
+      if (nextBookingLabel) nextBookingLabel.textContent = nextBooking
+        ? `${nextBooking.booking_date} · ${nextBooking.booking_time}`
+        : "Hozircha yo‘q";
       list.innerHTML = bookings.length ? bookings.map((booking) => `
         <div class="request-row">
           <div><strong>${escapeHtml(booking.field)}</strong><p>${escapeHtml(booking.booking_date)} · ${escapeHtml(booking.booking_time)} · ${escapeHtml(booking.reference)}</p></div>
@@ -992,7 +1055,7 @@ authButton.addEventListener("click", () => {
 });
 
 const today = new Date();
-const todayLabel = today.toLocaleDateString("uz-UZ", { day: "numeric", month: "long", weekday: "long" });
+const todayLabel = formatUzCalendarDate(today, true);
 document.querySelectorAll(".eyebrow").forEach((eyebrow) => {
   if (eyebrow.closest(".page-heading")) eyebrow.textContent = todayLabel;
 });
@@ -1002,7 +1065,7 @@ const paymentDateInput = document.getElementById("paymentDate");
 if (bookingDateInput) bookingDateInput.value = todayDateKey;
 if (paymentDateInput) paymentDateInput.value = todayDateKey;
 const dateControl = document.querySelector(".date-control strong");
-if (dateControl) dateControl.textContent = today.toLocaleDateString("uz-UZ", { day: "numeric", month: "long" });
+if (dateControl) dateControl.textContent = formatUzCalendarDate(today);
 
 const promoSeen = sessionStorage.getItem("maydonband_promo_seen") === "true";
 const discountEligible = !publicAccount || publicAccount.firstBookingUsed !== true;
@@ -1030,13 +1093,13 @@ const roleViews = {
     button: "Bron so‘rovini yuborish",
     html: `
       <section class="page-heading">
-        <div><p class="eyebrow">23 noyabr, dushanba</p><h1 id="captainWelcome">Maydon bron qilish</h1></div>
+          <div><p class="eyebrow"></p><h1 id="captainWelcome">Maydon bron qilish</h1></div>
         <button class="primary-button" id="roleBooking"><svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5Z"/></svg>Yangi bron</button>
       </section>
       <section class="stats captain-stats">
-        <article class="stat-card"><div class="stat-icon green"><svg viewBox="0 0 24 24"><path d="M19 4h-1V2h-2v2H8V2H6v2H5a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3Zm1 15H4v-9h16v9Z"/></svg></div><div><p>Jami bronlar</p><strong>12</strong><small>bu oy</small></div></article>
-        <article class="stat-card"><div class="stat-icon blue"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 11h5v-2h-5V6h-2v7h-4v2h6v-2Z"/></svg></div><div><p>Yaqin bron</p><strong>23 noyabr</strong><small>08:00–09:00</small></div></article>
-        <article class="stat-card"><div class="stat-icon orange"><svg viewBox="0 0 24 24"><path d="M12 2 2 7l10 5 10-5-10-5Zm-8 8v6l8 4 8-4v-6l-8 4-8-4Z"/></svg></div><div><p>Jamoa</p><strong class="captain-team-name">Jamoa</strong><small>Shaxsiy jamoa hisobingiz</small></div></article>
+        <article class="stat-card"><div class="stat-icon green"><svg viewBox="0 0 24 24"><path d="M19 4h-1V2h-2v2H8V2H6v2H5a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3Zm1 15H4v-9h16v9Z"/></svg></div><div><p>Mening bronlarim</p><strong id="guestBookingCount">0</strong><small>jami so‘rovlar</small></div></article>
+        <article class="stat-card"><div class="stat-icon blue"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 11h5v-2h-5V6h-2v7h-4v2h6v-2Z"/></svg></div><div><p>Yaqin bron</p><strong id="guestNextBooking">Hozircha yo‘q</strong><small>Sizning navbatdagi so‘rovingiz</small></div></article>
+        <article class="stat-card"><div class="stat-icon orange"><svg viewBox="0 0 24 24"><path d="M12 2 2 7l10 5 10-5-10-5Zm-8 8v6l8 4 8-4v-6l-8 4-8-4Z"/></svg></div><div><p>Jamoa</p><strong class="captain-team-name">Jamoa nomini bron paytida kiriting</strong><small>Mehmon hisobi</small></div></article>
       </section>
       <div class="policy-banner"><span>!</span><div><strong>Bron qoidalari</strong><p>Avans 2 soat ichida tushmasa bron bekor bo‘ladi. 24 soatdan kam qolgan bekor qilishda avans qaytarilmaydi.</p></div></div>
       <section class="role-grid">
@@ -1112,7 +1175,7 @@ function switchRole(role) {
   content.innerHTML = view.html;
   const isPersonalCaptain = role === "captain" && publicAccount;
   profileName.textContent = publicAccount?.name || view.name;
-  profileRole.textContent = currentRole === "admin" ? "Administrator" : view.role;
+  profileRole.textContent = currentRole === "admin" ? "Administrator" : "Mehmon";
   profileAvatar.textContent = isPersonalCaptain
     ? publicAccount.name.split(/\s+/).map((word) => word[0]).join("").slice(0, 2).toUpperCase()
     : view.avatar;
@@ -1120,7 +1183,9 @@ function switchRole(role) {
     const welcome = document.getElementById("captainWelcome");
     const teamName = document.querySelector(".captain-team-name");
     if (welcome) welcome.textContent = `Xush kelibsiz, ${publicAccount.name}!`;
-    if (teamName) teamName.textContent = publicAccount.team || "Jamoangiz";
+    if (teamName) teamName.textContent = publicAccount.team || "Bron paytida kiriting";
+    const eyebrow = content.querySelector(".page-heading .eyebrow");
+    if (eyebrow) eyebrow.textContent = formatUzCalendarDate(new Date(), true);
   }
   roleMenu.classList.remove("open");
   profileButton.setAttribute("aria-expanded", "false");

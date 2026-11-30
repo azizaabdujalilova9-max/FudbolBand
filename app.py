@@ -535,6 +535,10 @@ def create_app(test_config=None):
     @_admin_required
     def edit_field(field_id):
         data = _request_data()
+        name = str(data.get("name", "")).strip()
+        field_type = str(data.get("field_type", "")).strip()
+        if not name or not field_type:
+            return jsonify(error="Maydon nomi va turini kiriting."), 400
         try:
             day_price = int(data.get("day_price"))
             night_price = int(data.get("night_price"))
@@ -542,21 +546,25 @@ def create_app(test_config=None):
                 raise ValueError
         except (TypeError, ValueError):
             return jsonify(error="Narx manfiy bo‘lmasin va butun son bo‘lsin."), 400
-        result = get_db().execute(
-            """
-            UPDATE fields SET name = ?, field_type = ?, day_price = ?, night_price = ?, active = ?
-            WHERE id = ?
-            """,
-            (
-                str(data.get("name", "")).strip(),
-                str(data.get("field_type", "")).strip(),
-                day_price,
-                night_price,
-                int(bool(data.get("active", True))),
-                field_id,
-            ),
-        )
-        get_db().commit()
+        try:
+            result = get_db().execute(
+                """
+                UPDATE fields SET name = ?, field_type = ?, day_price = ?, night_price = ?, active = ?
+                WHERE id = ?
+                """,
+                (
+                    name,
+                    field_type,
+                    day_price,
+                    night_price,
+                    int(bool(data.get("active", True))),
+                    field_id,
+                ),
+            )
+            get_db().commit()
+        except sqlite3.IntegrityError:
+            get_db().rollback()
+            return jsonify(error="Bunday maydon nomi mavjud."), 409
         if result.rowcount != 1:
             return jsonify(error="Maydon topilmadi."), 404
         return jsonify(updated=True)
